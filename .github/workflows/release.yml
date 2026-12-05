@@ -328,15 +328,29 @@ jobs:
             --notes-file "$NOTES_FILE"
 
           # Verify every asset is uploaded on the draft before publishing
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets | \
-            python3 - "${expected_names[@]}" <<'PY'
+          # (Retry briefly to tolerate GitHub draft-indexing eventual consistency.)
+          draft_json="$RUNNER_TEMP/draft-assets.json"
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets > "$draft_json" 2>/dev/null \
+              && [[ -s "$draft_json" ]]; then
+              break
+            fi
+            if [[ "$attempt" == "8" ]]; then
+              echo "::error::Failed to query draft release assets for $TAG after retries"
+              exit 1
+            fi
+            sleep 3
+          done
+
+          python3 - "$draft_json" "${expected_names[@]}" <<'PY'
           import hashlib
           import json
           import sys
           from pathlib import Path
 
-          expected = set(sys.argv[1:])
-          data = json.load(sys.stdin)
+          draft_path = Path(sys.argv[1])
+          expected = set(sys.argv[2:])
+          data = json.loads(draft_path.read_text(encoding="utf-8"))
           assets = {a["name"]: a for a in data["assets"]}
           missing = expected - set(assets)
           assert not missing, f"Missing uploaded release assets: {sorted(missing)}"
