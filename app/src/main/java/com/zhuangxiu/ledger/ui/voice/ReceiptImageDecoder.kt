@@ -35,24 +35,18 @@ internal class ReceiptImageDecoder(private val context: Context) {
     private fun copyFromPicker(uri: Uri, target: File, ensureActive: () -> Unit) {
         val resolver = context.contentResolver
         try {
-            val source = try {
+            val direct = try {
                 resolver.openInputStream(uri)
             } catch (_: FileNotFoundException) {
                 null
-            } ?: resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.createInputStream()
-                ?: throw FileNotFoundException()
-            source.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        ensureActive()
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        total += read
-                        if (total > 64L * 1024 * 1024) throw ReceiptImageException("图片文件过大，请裁剪账单区域后重试")
-                        output.write(buffer, 0, read)
-                    }
+            }
+            if (direct != null) {
+                direct.use { copyLimited(it, target, ensureActive) }
+            } else {
+                val descriptor = resolver.openTypedAssetFileDescriptor(uri, "image/*", null)
+                    ?: throw FileNotFoundException()
+                descriptor.use { afd ->
+                    afd.createInputStream().use { copyLimited(it, target, ensureActive) }
                 }
             }
         } catch (error: ReceiptImageException) {
@@ -61,6 +55,21 @@ internal class ReceiptImageDecoder(private val context: Context) {
             throw ReceiptImageException("相册没有提供图片访问权限，请重新选择图片")
         } catch (_: IOException) {
             throw ReceiptImageException("读取图片失败，请先把原图保存到手机相册再试")
+        }
+    }
+
+    private fun copyLimited(input: java.io.InputStream, target: File, ensureActive: () -> Unit) {
+        target.outputStream().use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                ensureActive()
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > 64L * 1024 * 1024) throw ReceiptImageException("图片文件过大，请裁剪账单区域后重试")
+                output.write(buffer, 0, read)
+            }
         }
     }
 
@@ -87,12 +96,17 @@ internal class ReceiptImageDecoder(private val context: Context) {
             return bitmap to rotation
         }
         val rgb = try {
-            Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also { result ->
+            val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            try {
                 Canvas(result).apply {
                     drawColor(Color.WHITE)
                     drawBitmap(bitmap, 0f, 0f, null)
                 }
                 result.setHasAlpha(false)
+                result
+            } catch (error: Throwable) {
+                result.recycle()
+                throw error
             }
         } finally {
             bitmap.recycle()

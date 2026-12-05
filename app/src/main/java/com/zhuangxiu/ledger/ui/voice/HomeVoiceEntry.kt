@@ -86,9 +86,21 @@ internal fun HomeVoiceEntry(
     var capture by remember { mutableStateOf(VoiceCapture.Idle) }
     var task by remember { mutableStateOf<Job?>(null) }
     var releaseSignal by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var sessionId by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val currentBook by rememberUpdatedState(book)
     val chooseBook by rememberUpdatedState(pickBook)
     fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    fun cancelActiveSession(notifyUser: Boolean) {
+        val activeTask = task
+        sessionId++
+        releaseSignal = null
+        task = null
+        // 取消时立刻回弹到 Idle，不等待后台原生引擎释放完成。
+        capture = VoiceCapture.Idle
+        activeTask?.cancel()
+        if (notifyUser) message("已取消语音识别")
+    }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         message(if (granted) "已授权，长按「记一笔」开始录音" else "麦克风未授权，无法语音记账")
@@ -105,36 +117,59 @@ internal fun HomeVoiceEntry(
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        val mySession = ++sessionId
         val confirmed = CompletableDeferred<Unit>()
         releaseSignal = confirmed
         capture = VoiceCapture.Starting
         task = scope.launch {
             try {
                 val text = BundledSpeech.listen(
-                    context, model.speechModels, confirmed,
+                    context = context,
+                    models = model.speechModels,
+                    confirmed = confirmed,
                     onRecording = {
-                        capture = VoiceCapture.Recording
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (sessionId == mySession) {
+                            capture = VoiceCapture.Recording
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
                     },
-                    onDecoding = { capture = VoiceCapture.Recognizing },
-                    onFallback = ::message,
+                    onLimitReached = {
+                        if (sessionId == mySession) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            message("已达 ${MAX_RECORDING_SECONDS} 秒上限，松手即可识别")
+                        }
+                    },
+                    onDecoding = {
+                        if (sessionId == mySession) capture = VoiceCapture.Recognizing
+                    },
+                    onFallback = { reason ->
+                        if (sessionId == mySession) message(reason)
+                    },
                 )
-                if (text.isBlank()) message("没有听清，可以修改文字或重试")
-                model.open(target, text)
+                if (sessionId == mySession) {
+                    if (text.isBlank()) message("没有听清，可以修改文字或重试")
+                    model.open(target, text)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SecurityException) {
-                message("轻账无法访问麦克风")
+                if (sessionId == mySession) message("轻账无法访问麦克风")
             } catch (_: LinkageError) {
-                message("这台设备无法加载离线语音引擎")
-                if (confirmed.isCompleted) model.open(target)
+                if (sessionId == mySession) {
+                    message("这台设备无法加载离线语音引擎")
+                    if (confirmed.isCompleted) model.open(target)
+                }
             } catch (_: Exception) {
-                message("离线识别未完成，请重试")
-                if (confirmed.isCompleted) model.open(target)
+                if (sessionId == mySession) {
+                    message("离线识别未完成，请重试")
+                    if (confirmed.isCompleted) model.open(target)
+                }
             } finally {
-                releaseSignal = null
-                task = null
-                capture = VoiceCapture.Idle
+                if (sessionId == mySession) {
+                    releaseSignal = null
+                    task = null
+                    capture = VoiceCapture.Idle
+                }
             }
         }
     }
@@ -145,19 +180,18 @@ internal fun HomeVoiceEntry(
         if (shouldRecognize) {
             releaseSignal?.complete(Unit)
         } else {
-            activeTask.cancel()
-            message("已取消语音识别")
+            cancelActiveSession(notifyUser = true)
         }
     }
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) task?.cancel()
+            if (event == Lifecycle.Event.ON_STOP) cancelActiveSession(notifyUser = false)
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            task?.cancel()
+            cancelActiveSession(notifyUser = false)
         }
     }
 

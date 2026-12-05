@@ -1,0 +1,391 @@
+name: Release QingZhang Android APK
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      previous_tag:
+        description: Optional previous release tag for signature/delta baseline (auto-detects latest release when empty)
+        required: false
+        default: ''
+        type: string
+      notes_file:
+        description: Optional path to release notes Markdown file (defaults to docs/RELEASE-<version>.md)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qingzhang-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Verify signing secrets are configured
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.RENOVATION_LEDGER_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.RENOVATION_LEDGER_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$STOREPASS" ]]; then
+            echo '::error::Missing signing secrets (RENOVATION_LEDGER_KEYSTORE_BASE64 / RENOVATION_LEDGER_STORE_PASSWORD).'
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and release metadata
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_PREV_TAG: ${{ inputs.previous_tag }}
+          INPUT_NOTES_FILE: ${{ inputs.notes_file }}
+        run: |
+          set -euo pipefail
+          version_name="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          version_code="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -1)"
+          if [[ -z "$version_name" || -z "$version_code" ]]; then
+            echo '::error::Unable to parse versionName / versionCode from app/build.gradle.kts'
+            exit 1
+          fi
+          tag="v$version_name"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName $version_name in app/build.gradle.kts"
+            exit 1
+          fi
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "::error::Published release $tag already exists; refusing to overwrite."
+              exit 1
+            fi
+            echo "::error::Draft release $tag already exists; clean up or inspect it before retrying."
+            exit 1
+          fi
+
+          notes_file="${INPUT_NOTES_FILE:-docs/RELEASE-$version_name.md}"
+          if [[ ! -f "$notes_file" ]]; then
+            echo "::error::Release notes file not found: $notes_file"
+            exit 1
+          fi
+
+          prev_tag="$INPUT_PREV_TAG"
+          if [[ -z "$prev_tag" ]]; then
+            prev_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          fi
+          if [[ ! "$prev_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid previous release tag: $prev_tag"
+            exit 1
+          fi
+          if [[ "$prev_tag" == "$tag" ]]; then
+            echo "::error::Previous release tag matches target release tag: $tag"
+            exit 1
+          fi
+
+          {
+            echo "version_name=$version_name"
+            echo "version_code=$version_code"
+            echo "tag=$tag"
+            echo "prev_tag=$prev_tag"
+            echo "prev_version=${prev_tag#v}"
+            echo "notes_file=$notes_file"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run tests, lint, and build unsigned release APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Align (16 KB), sign, verify against previous release, and build update manifest
+        id: package
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.RENOVATION_LEDGER_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.RENOVATION_LEDGER_STORE_PASSWORD }}
+          KEYPASS: ${{ secrets.RENOVATION_LEDGER_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          PREV_VERSION: ${{ steps.meta.outputs.prev_version }}
+          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/qz-release.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$work/release.keystore"
+          unset KEYSTORE_B64
+          if [[ -z "$KEYPASS" ]]; then
+            KEYPASS="$STOREPASS"
+          fi
+          export STOREPASS KEYPASS
+
+          tools_dir="$ANDROID_HOME/build-tools/36.0.0"
+          unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -s "$unsigned"
+
+          # Verify arm64-v8a only and no Tesseract artifacts
+          python3 - "$unsigned" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              names = zf.namelist()
+              so_files = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+              assert so_files, "Expected native libraries in release APK"
+              abis = {n.split("/")[1] for n in so_files}
+              assert abis == {"arm64-v8a"}, f"Expected arm64-v8a only, found: {sorted(abis)}"
+              for n in so_files:
+                  assert zf.getinfo(n).compress_type == zipfile.ZIP_STORED, f"Expected uncompressed .so: {n}"
+              forbidden = [
+                  n for n in names
+                  if n.startswith("assets/ocr/") or "tesseract" in n.lower() or "lept" in n.lower()
+              ]
+              assert not forbidden, f"Unexpected Tesseract artifacts: {forbidden[:10]}"
+          PY
+
+          # 16 KB page-aligned zipalign before apksigner
+          "$tools_dir/zipalign" -f -P 16 4 "$unsigned" "$work/aligned.apk"
+          "$tools_dir/zipalign" -c -P 16 4 "$work/aligned.apk"
+
+          rm -rf publish
+          mkdir -p publish
+          apk_name="renovation-ledger-$VERSION_NAME-signed.apk"
+          signed_apk="publish/$apk_name"
+
+          "$tools_dir/apksigner" sign \
+            --ks "$work/release.keystore" \
+            --ks-key-alias renovation-ledger \
+            --ks-pass env:STOREPASS \
+            --key-pass env:KEYPASS \
+            --out "$signed_apk" \
+            "$work/aligned.apk"
+
+          "$tools_dir/apksigner" verify --verbose --print-certs "$signed_apk"
+          "$tools_dir/zipalign" -c -P 16 4 "$signed_apk"
+
+          # Download previous signed release APK and verify upgrade compatibility
+          prev_apk_name="renovation-ledger-$PREV_VERSION-signed.apk"
+          gh release download "$PREV_TAG" -p "$prev_apk_name" --dir "$work" --repo "$GITHUB_REPOSITORY"
+          prev_apk="$work/$prev_apk_name"
+          test -s "$prev_apk"
+
+          python3 tools/verify_update.py "$prev_apk" "$signed_apk"
+
+          # Generate update.json and optional .qzpatch incremental update
+          python3 tools/create_update_manifest.py "$signed_apk" \
+            --base-apk "$prev_apk" \
+            --notes-file "$NOTES_FILE" \
+            --output publish/update.json
+
+          # Verify manifest and byte-exact delta reconstruction when present
+          patch_name="$(python3 - "$prev_apk" "$signed_apk" publish/update.json "$VERSION_NAME" "$VERSION_CODE" <<'PY'
+          import hashlib
+          import json
+          import struct
+          import sys
+          from pathlib import Path
+
+          base_apk, target_apk, manifest_path, version_name, version_code = sys.argv[1:]
+          base_path = Path(base_apk)
+          target_path = Path(target_apk)
+          manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+
+          assert manifest["schemaVersion"] == 1
+          assert manifest["packageName"] == "com.zhuangxiu.ledger"
+          assert manifest["versionName"] == version_name
+          assert manifest["versionCode"] == int(version_code)
+          with target_path.open("rb") as f:
+              target_sha = hashlib.file_digest(f, "sha256").hexdigest()
+          assert manifest["apk"] == {
+              "fileName": target_path.name,
+              "size": target_path.stat().st_size,
+              "sha256": target_sha,
+          }
+
+          delta = manifest.get("delta")
+          if delta is None:
+              print("")
+              sys.exit(0)
+
+          patch_path = Path(manifest_path).with_name(delta["fileName"])
+          assert patch_path.is_file()
+          assert patch_path.stat().st_size == delta["size"] < target_path.stat().st_size
+          with patch_path.open("rb") as pf:
+              assert hashlib.file_digest(pf, "sha256").hexdigest() == delta["sha256"]
+
+          # Reconstruct target APK from base APK + QZAPK001 patch and assert byte equality
+          reconstructed_digest = hashlib.sha256()
+          written = 0
+          with patch_path.open("rb") as pf, base_path.open("rb") as bf:
+              magic = pf.read(8)
+              assert magic == b"QZAPK001", f"Unexpected patch magic: {magic!r}"
+              while written < target_path.stat().st_size:
+                  header = pf.read(4)
+                  assert len(header) == 4, "Truncated patch record"
+                  (record,) = struct.unpack(">i", header)
+                  length = abs(record)
+                  assert length > 0
+                  if record < 0:
+                      offset_bytes = pf.read(4)
+                      assert len(offset_bytes) == 4, "Truncated patch offset"
+                      (offset,) = struct.unpack(">i", offset_bytes)
+                      bf.seek(offset)
+                      remaining = length
+                      while remaining > 0:
+                          chunk = bf.read(min(65536, remaining))
+                          assert chunk, "Unexpected EOF reading base APK"
+                          reconstructed_digest.update(chunk)
+                          remaining -= len(chunk)
+                  else:
+                      remaining = length
+                      while remaining > 0:
+                          chunk = pf.read(min(65536, remaining))
+                          assert chunk, "Unexpected EOF reading literal patch bytes"
+                          reconstructed_digest.update(chunk)
+                          remaining -= len(chunk)
+                  written += length
+              assert pf.read(1) == b"", "Trailing bytes at end of patch"
+
+          assert written == target_path.stat().st_size
+          assert reconstructed_digest.hexdigest() == target_sha, "Reconstructed APK SHA-256 mismatch"
+          print(patch_path.name)
+          PY
+          )"
+
+          cp "$signed_apk" publish/renovation-ledger-latest.apk
+
+          checksum_file="SHA256SUMS-$VERSION_NAME.txt"
+          checksum_targets=("$apk_name" "renovation-ledger-latest.apk" "update.json")
+          if [[ -n "$patch_name" ]]; then
+            checksum_targets+=("$patch_name")
+          fi
+          (cd publish && sha256sum "${checksum_targets[@]}" > "$checksum_file" && sha256sum -c "$checksum_file")
+
+          {
+            echo "apk_name=$apk_name"
+            echo "checksum_file=$checksum_file"
+            echo "patch_name=$patch_name"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release, upload assets, verify, and publish as Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+          CHECKSUM_FILE: ${{ steps.package.outputs.checksum_file }}
+          PATCH_NAME: ${{ steps.package.outputs.patch_name }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "publish/$APK_NAME"
+            "publish/renovation-ledger-latest.apk"
+            "publish/update.json"
+            "publish/$CHECKSUM_FILE"
+          )
+          expected_names=("$APK_NAME" "renovation-ledger-latest.apk" "update.json" "$CHECKSUM_FILE")
+          if [[ -n "$PATCH_NAME" ]]; then
+            assets+=("publish/$PATCH_NAME")
+            expected_names+=("$PATCH_NAME")
+          fi
+
+          gh release create "$TAG" "${assets[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --draft \
+            --title "轻账 $VERSION_NAME" \
+            --notes-file "$NOTES_FILE"
+
+          # Verify every asset is uploaded on the draft before publishing
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets | \
+            python3 - "${expected_names[@]}" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          expected = set(sys.argv[1:])
+          data = json.load(sys.stdin)
+          assets = {a["name"]: a for a in data["assets"]}
+          missing = expected - set(assets)
+          assert not missing, f"Missing uploaded release assets: {sorted(missing)}"
+          for name in expected:
+              local = Path("publish", name)
+              local_size = local.stat().st_size
+              asset = assets[name]
+              assert asset.get("state") == "uploaded", f"Asset not uploaded: {name} ({asset.get('state')})"
+              assert asset["size"] == local_size, f"Size mismatch for {name}"
+              if asset.get("digest"):
+                  with local.open("rb") as f:
+                      local_digest = "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()
+                  assert asset["digest"] == local_digest, f"Digest mismatch for {name}"
+          print(f"Verified {len(expected)} draft release assets.")
+          PY
+
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Verify public update.json and direct APK download URLs
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          manifest_url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json"
+          latest_apk_url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/renovation-ledger-latest.apk"
+          versioned_apk_url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION_NAME/$APK_NAME"
+
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsSL "$manifest_url" -o "$RUNNER_TEMP/public-update.json"; then
+              if cmp -s publish/update.json "$RUNNER_TEMP/public-update.json"; then
+                break
+              fi
+            fi
+            if [[ "$attempt" == "6" ]]; then
+              echo "::error::Public update.json did not match published manifest after retries"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          curl -fsSI -L "$latest_apk_url" >/dev/null
+          curl -fsSI -L "$versioned_apk_url" >/dev/null
+
+          {
+            echo "### 轻账 $VERSION_NAME (versionCode $VERSION_CODE) 发布成功"
+            echo "- Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION_NAME"
+            echo "- Manifest: $manifest_url"
+            echo "- Latest APK: $latest_apk_url"
+          } >> "$GITHUB_STEP_SUMMARY"

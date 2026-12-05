@@ -117,16 +117,31 @@ data class ApkDelta(
 
 /** Follow only GitHub's HTTPS asset redirects; never forward credentials to an asset host. */
 internal object UpdateUrlPolicy {
+    private val encodedTraversal = Regex("%(?:2e|2f|5c)", RegexOption.IGNORE_CASE)
+
     fun allowed(url: String): Boolean = runCatching {
-        val uri = URI(url).normalize()
-        if (uri.scheme != "https" || uri.userInfo != null || uri.port !in listOf(-1, 443)) return false
-        when (uri.host) {
-            "api.github.com" -> uri.path.startsWith("/repos/${UpdateSource.REPOSITORY}/")
-            "github.com" -> uri.path.startsWith("/${UpdateSource.REPOSITORY}/releases/")
+        if (url.contains('\\')) return false
+        val rawUri = URI(url)
+        val rawPath = rawUri.rawPath ?: return false
+        if (encodedTraversal.containsMatchIn(rawPath)) return false
+        val uri = rawUri.normalize()
+        if (uri.scheme?.lowercase(java.util.Locale.ROOT) != "https" || uri.userInfo != null || uri.port !in listOf(-1, 443)) {
+            return false
+        }
+        val path = uri.path ?: return false
+        if (path.contains('\\') || path.split('/').any { it == "." || it == ".." }) return false
+        val normalizedRawPath = uri.rawPath ?: return false
+        if (encodedTraversal.containsMatchIn(normalizedRawPath)) return false
+        when (uri.host?.lowercase(java.util.Locale.ROOT)) {
+            "api.github.com" -> path.startsWith("/repos/${UpdateSource.REPOSITORY}/") &&
+                normalizedRawPath.startsWith("/repos/${UpdateSource.REPOSITORY}/")
+            "github.com" -> path.startsWith("/${UpdateSource.REPOSITORY}/releases/") &&
+                normalizedRawPath.startsWith("/${UpdateSource.REPOSITORY}/releases/")
             "release-assets.githubusercontent.com", "objects.githubusercontent.com" -> true
             else -> false
         }
     }.getOrDefault(false)
 
-    fun canAuthorize(url: String): Boolean = allowed(url) && URI(url).host == "api.github.com"
+    fun canAuthorize(url: String): Boolean = allowed(url) &&
+        runCatching { URI(url).host?.lowercase(java.util.Locale.ROOT) == "api.github.com" }.getOrDefault(false)
 }

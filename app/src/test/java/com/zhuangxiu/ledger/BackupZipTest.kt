@@ -88,4 +88,85 @@ class BackupZipTest {
         }
         assertFalse(File(temp.root, "evil.txt").exists())
     }
+
+    /** 拒绝条目数量超限的 Zip-Bomb */
+    @Test
+    fun rejectsTooManyZipEntries() {
+        val zipped = ByteArrayOutputStream()
+        ZipOutputStream(zipped).use { zip ->
+            repeat(6) { index ->
+                zip.putNextEntry(ZipEntry("receipts/img_$index.jpg"))
+                zip.write(byteArrayOf(1, 2, 3))
+                zip.closeEntry()
+            }
+        }
+        val out = temp.newFolder("out-many")
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(zipped.toByteArray()), out, maxEntries = 5)
+        }
+    }
+
+    /** 拒绝单条目或总解压体积超限的 Zip-Bomb，并清理不完整输出文件 */
+    @Test
+    fun rejectsOversizedUncompressedPayload() {
+        val zipped = ByteArrayOutputStream()
+        ZipOutputStream(zipped).use { zip ->
+            zip.putNextEntry(ZipEntry("receipts/huge.jpg"))
+            zip.write(ByteArray(4096) { 0 })
+            zip.closeEntry()
+        }
+        val out = temp.newFolder("out-huge")
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(zipped.toByteArray()), out, maxSingleEntryBytes = 1024L)
+        }
+        assertFalse(File(out, "receipts/huge.jpg").exists())
+    }
+
+    /** 拒绝高压缩比全零 Zip-Bomb */
+    @Test
+    fun rejectsAbnormalCompressionRatio() {
+        val zipped = ByteArrayOutputStream()
+        ZipOutputStream(zipped).use { zip ->
+            zip.putNextEntry(ZipEntry("receipts/zeros.jpg"))
+            zip.write(ByteArray(256 * 1024) { 0 })
+            zip.closeEntry()
+        }
+        val out = temp.newFolder("out-ratio")
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(
+                ByteArrayInputStream(zipped.toByteArray()),
+                out,
+                maxCompressionRatio = 50L,
+                ratioCheckThresholdBytes = 64 * 1024L,
+            )
+        }
+        assertFalse(File(out, "receipts/zeros.jpg").exists())
+    }
+
+    /** 拒绝重复条目或反斜杠路径 */
+    @Test
+    fun rejectsDuplicateEntriesAndBackslashPaths() {
+        val dupZip = ByteArrayOutputStream()
+        ZipOutputStream(dupZip).use { zip ->
+            zip.putNextEntry(ZipEntry("receipts/a.jpg"))
+            zip.write(byteArrayOf(1))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("receipts/./a.jpg"))
+            zip.write(byteArrayOf(2))
+            zip.closeEntry()
+        }
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(dupZip.toByteArray()), temp.newFolder("out-dup"))
+        }
+
+        val backslashZip = ByteArrayOutputStream()
+        ZipOutputStream(backslashZip).use { zip ->
+            zip.putNextEntry(ZipEntry("receipts\\..\\evil.jpg"))
+            zip.write(byteArrayOf(1))
+            zip.closeEntry()
+        }
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(backslashZip.toByteArray()), temp.newFolder("out-bs"))
+        }
+    }
 }

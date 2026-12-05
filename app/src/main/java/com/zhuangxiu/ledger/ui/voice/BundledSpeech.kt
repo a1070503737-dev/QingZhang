@@ -24,38 +24,102 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-private const val SAMPLE_RATE = 16_000
-private const val MAX_RECORDING_SECONDS = 45
+internal const val SPEECH_SAMPLE_RATE = 16_000
+internal const val MAX_RECORDING_SECONDS = 45
+private const val PCM_CHUNK_SAMPLES = SPEECH_SAMPLE_RATE // 按秒动态分块（每块 32 KB），避免预分配 2.88 MB
+
+/** 动态分块 16-bit PCM 缓冲，按实际录音时长按需分配内存，结束时一次性转换为 FloatArray。 */
+internal class PcmChunkBuffer(
+    private val maxSamples: Int = SPEECH_SAMPLE_RATE * MAX_RECORDING_SECONDS,
+    private val chunkSamples: Int = PCM_CHUNK_SAMPLES,
+) {
+    private val chunks = ArrayList<ShortArray>()
+    private var currentChunk: ShortArray? = null
+    private var currentOffset = 0
+    var totalSamples: Int = 0
+        private set
+
+    val remainingCapacity: Int get() = (maxSamples - totalSamples).coerceAtLeast(0)
+    val isFull: Boolean get() = totalSamples >= maxSamples
+
+    fun append(source: ShortArray, count: Int) {
+        var sourceOffset = 0
+        var remaining = minOf(count, remainingCapacity)
+        while (remaining > 0) {
+            var chunk = currentChunk
+            if (chunk == null || currentOffset >= chunk.size) {
+                chunk = ShortArray(minOf(chunkSamples, remainingCapacity))
+                chunks += chunk
+                currentChunk = chunk
+                currentOffset = 0
+            }
+            val writable = minOf(remaining, chunk.size - currentOffset)
+            source.copyInto(chunk, destinationOffset = currentOffset, startIndex = sourceOffset, endIndex = sourceOffset + writable)
+            currentOffset += writable
+            sourceOffset += writable
+            remaining -= writable
+            totalSamples += writable
+        }
+    }
+
+    fun toFloatArray(): FloatArray {
+        val result = FloatArray(totalSamples)
+        var outOffset = 0
+        for (index in chunks.indices) {
+            val chunk = chunks[index]
+            val valid = if (index == chunks.lastIndex) currentOffset else chunk.size
+            for (i in 0 until valid) {
+                result[outOffset++] = chunk[i] / 32768f
+            }
+        }
+        return result
+    }
+}
 
 internal object BundledSpeech {
+    // 串行化 sherpa-onnx JNI 生命周期，防止快速取消后重启录音导致双实例并发加载或释放冲突。
+    private val jniMutex = Mutex()
+
     suspend fun listen(
         context: Context,
         models: OfflineSpeechModels,
         confirmed: Deferred<Unit>,
         onRecording: () -> Unit,
+        onLimitReached: () -> Unit,
         onDecoding: () -> Unit,
         onFallback: (String) -> Unit,
     ): String = coroutineScope {
         val audio = CompletableDeferred<FloatArray>()
         val recognition = async(Dispatchers.Default, start = CoroutineStart.LAZY) {
-            val recognizer = createRecognizer(context, models, onFallback)
-            try {
-                decode(recognizer, audio.await())
-            } finally {
-                recognizer.release()
+            jniMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                val recognizer = createRecognizer(context, models, onFallback)
+                try {
+                    val samples = audio.await()
+                    currentCoroutineContext().ensureActive()
+                    decode(recognizer, samples)
+                } finally {
+                    recognizer.release()
+                }
             }
         }
         val samples = withContext(Dispatchers.IO) {
-            record(confirmed) {
-                onRecording()
-                recognition.start()
-            }
+            record(
+                confirmed = confirmed,
+                onRecording = {
+                    onRecording()
+                    recognition.start()
+                },
+                onLimitReached = onLimitReached,
+            )
         }
         // The recording limit stops the microphone, but only a release inside the button accepts the audio.
         confirmed.await()
-        if (samples.size < SAMPLE_RATE / 5) {
+        if (samples.size < SPEECH_SAMPLE_RATE / 5) {
             recognition.cancel()
             return@coroutineScope ""
         }
@@ -65,20 +129,24 @@ internal object BundledSpeech {
     }
 
     @SuppressLint("MissingPermission") // HomeVoiceEntry requests RECORD_AUDIO before starting.
-    private suspend fun record(confirmed: Deferred<Unit>, onRecording: () -> Unit): FloatArray {
+    private suspend fun record(
+        confirmed: Deferred<Unit>,
+        onRecording: () -> Unit,
+        onLimitReached: () -> Unit,
+    ): FloatArray {
         currentCoroutineContext().ensureActive()
         if (confirmed.isCompleted) return FloatArray(0)
 
         val channel = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
-        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, channel, encoding)
+        val minimum = AudioRecord.getMinBufferSize(SPEECH_SAMPLE_RATE, channel, encoding)
         if (minimum <= 0) throw IOException("设备无法录制所需格式的音频")
         val buffer = ShortArray(1024)
-        val samples = FloatArray(SAMPLE_RATE * MAX_RECORDING_SECONDS)
-        var size = 0
+        val pcm = PcmChunkBuffer()
+        var reachedLimit = false
         val microphone = AudioRecord(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
+            SPEECH_SAMPLE_RATE,
             channel,
             encoding,
             maxOf(minimum, buffer.size * Short.SIZE_BYTES * 2),
@@ -89,12 +157,16 @@ internal object BundledSpeech {
             if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("麦克风无法录音")
             withContext(Dispatchers.Main.immediate) { onRecording() }
             val deadline = SystemClock.elapsedRealtime() + MAX_RECORDING_SECONDS * 1000L
-            while (!confirmed.isCompleted && size < samples.size && SystemClock.elapsedRealtime() < deadline) {
+            while (!confirmed.isCompleted) {
                 currentCoroutineContext().ensureActive()
-                val count = microphone.read(buffer, 0, minOf(buffer.size, samples.size - size))
+                if (pcm.isFull || SystemClock.elapsedRealtime() >= deadline) {
+                    reachedLimit = true
+                    break
+                }
+                val toRead = minOf(buffer.size, pcm.remainingCapacity)
+                val count = microphone.read(buffer, 0, toRead)
                 if (count < 0) throw IOException("读取麦克风失败")
-                for (index in 0 until count) samples[size + index] = buffer[index] / 32768f
-                size += count
+                if (count > 0) pcm.append(buffer, count)
             }
         } finally {
             try {
@@ -103,7 +175,10 @@ internal object BundledSpeech {
                 microphone.release()
             }
         }
-        return samples.copyOf(size)
+        if (reachedLimit && !confirmed.isCompleted) {
+            withContext(Dispatchers.Main.immediate) { onLimitReached() }
+        }
+        return pcm.toFloatArray()
     }
 
     private suspend fun createRecognizer(
@@ -132,6 +207,7 @@ internal object BundledSpeech {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
+                    models.invalidateVerification()
                     null
                 } catch (_: LinkageError) {
                     null
@@ -160,7 +236,7 @@ internal object BundledSpeech {
     private fun decode(recognizer: OfflineRecognizer, samples: FloatArray): String {
         val stream = recognizer.createStream()
         try {
-            stream.acceptWaveform(samples, SAMPLE_RATE)
+            stream.acceptWaveform(samples, SPEECH_SAMPLE_RATE)
             recognizer.decode(stream)
             return compactChineseSpeech(recognizer.getResult(stream).text).trim()
         } finally {

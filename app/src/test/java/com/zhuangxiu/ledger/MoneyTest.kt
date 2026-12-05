@@ -66,11 +66,20 @@ class MoneyTest {
         assertEquals(99999999999L, Money.parseToCents("999999999.99"))
     }
 
-    /** 图表用的简短金额 */
+    /** 图表用的简短金额：精确十进制四舍五入与规范负数格式 */
     @Test
     fun shortFormatForCharts() {
+        assertEquals("¥0", Money.formatShort(0))
         assertEquals("¥500", Money.formatShort(50000))
         assertEquals("¥1.2万", Money.formatShort(1_200_000))
+        assertEquals("¥1.2万", Money.formatShort(1_150_000))
+        assertEquals("¥1.3万", Money.formatShort(1_250_000))
+        assertEquals("¥1万", Money.formatShort(999_950))
         assertEquals("¥10万", Money.formatShort(10_000_000))
+        assertEquals("-¥500", Money.formatShort(-50000))
+        assertEquals("-¥1.2万", Money.formatShort(-1_200_000))
+        assertEquals("-¥1.2万", Money.formatShort(-1_150_000))
+        assertEquals("¥0", Money.formatShort(-49))
+        assertEquals("-¥1", Money.formatShort(-50))
     }
 }

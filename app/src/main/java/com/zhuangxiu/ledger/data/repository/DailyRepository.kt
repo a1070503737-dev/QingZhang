@@ -44,6 +44,7 @@ class DailyRepository @Inject constructor(private val db: AppDatabase) {
 
     /** The whole reviewed batch either succeeds or asks for another confirmation. */
     internal suspend fun saveReviewed(entries: List<DailyEntryEntity>, allowSimilar: Boolean): Boolean = db.withTransaction {
+        require(entries.isNotEmpty()) { "没有可保存的账目" }
         entries.forEach(::validateEntry)
         val book = requireNotNull(dao.book(entries.first().bookId)) { "账本不存在" }
         require(book.kind == BookKind.DAILY && !book.archived && entries.all { it.bookId == book.id }) {
@@ -55,10 +56,17 @@ class DailyRepository @Inject constructor(private val db: AppDatabase) {
             return@withTransaction true
         }
         if (!allowSimilar) {
+            val days = entries.map { it.day }.distinct()
+            val existingByDay = days.chunked(500)
+                .flatMap { chunk -> dao.existingOnDays(book.id, chunk) }
+                .groupBy { it.day }
             for ((day, group) in entries.groupBy { it.day }) {
-                val existing = dao.existing(book.id, day, day)
-                val keys = existing.map { Triple(it.kind, it.amountCents, it.displayCategory) }.toMutableSet()
-                if (group.any { !keys.add(Triple(it.kind, it.amountCents, it.displayCategory)) }) return@withTransaction false
+                val keys = existingByDay[day].orEmpty()
+                    .map { Triple(it.kind, it.amountCents, it.displayCategory) }
+                    .toMutableSet()
+                if (group.any { !keys.add(Triple(it.kind, it.amountCents, it.displayCategory)) }) {
+                    return@withTransaction false
+                }
             }
         }
         entries.forEach { check(dao.insert(it) != -1L) }

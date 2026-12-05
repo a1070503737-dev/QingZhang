@@ -86,10 +86,10 @@ $keyPassword = $null
 $recoveryText = $null
 
 if (-not $SkipBuild) {
-    Write-Host 'Starting the official 1.3.24 release pipeline...'
-    & gh workflow run build-1.3.24.yml -R $repo --ref main
+    Write-Host 'Starting the official release pipeline...'
+    & gh workflow run release.yml -R $repo --ref main
     if ($LASTEXITCODE -ne 0) { throw 'Secrets were configured, but workflow dispatch failed. Run the workflow manually.' }
-    Write-Host "Open https://github.com/$repo/actions/workflows/build-1.3.24.yml to verify the result."
+    Write-Host "Open https://github.com/$repo/actions/workflows/release.yml to verify the result."
 } else {
     Write-Host 'Secrets configured. The build was not started because -SkipBuild was specified.'
 }

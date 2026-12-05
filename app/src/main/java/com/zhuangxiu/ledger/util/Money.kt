@@ -31,12 +31,25 @@ object Money {
         }
     }
 
-    /** 大数字的简短写法，用于图表坐标：¥1.2万 */
+    /** 大数字的简短写法，用于图表坐标：¥1.2万 / -¥1.2万 */
     fun formatShort(cents: Long): String {
-        val yuan = cents / 100.0
-        return when {
-            yuan >= 10_000 -> "¥" + BigDecimal(yuan / 10_000).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "万"
-            else -> "¥" + BigDecimal(yuan).setScale(0, RoundingMode.HALF_UP).toPlainString()
+        val absYuan = BigDecimal.valueOf(cents, 2).abs()
+        val wanThreshold = BigDecimal.valueOf(10_000)
+        val (formatted, isZero) = if (absYuan >= wanThreshold) {
+            val scaled = absYuan.movePointLeft(4).setScale(1, RoundingMode.HALF_UP)
+            (scaled.stripTrailingZeros().toPlainString() + "万") to (scaled.signum() == 0)
+        } else {
+            val rounded = absYuan.setScale(0, RoundingMode.HALF_UP)
+            if (rounded >= wanThreshold) {
+                "1万" to false
+            } else {
+                rounded.toPlainString() to (rounded.signum() == 0)
+            }
+        }
+        return buildString {
+            if (cents < 0 && !isZero) append('-')
+            append('¥')
+            append(formatted)
         }
     }
 

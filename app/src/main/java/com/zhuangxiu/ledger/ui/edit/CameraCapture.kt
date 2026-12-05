@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zhuangxiu.ledger.ui.components.LedgerButton
 import com.zhuangxiu.ledger.ui.components.LedgerIconButton
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun CameraCaptureDialog(
@@ -75,7 +77,7 @@ fun CameraCaptureDialog(
                 .background(Color.Black),
         ) {
             if (granted) {
-                CameraContent(createFile, onCaptured)
+                CameraContent(createFile, onCaptured, onDismiss)
             } else if (asked) {
                 Column(
                     Modifier
@@ -102,20 +104,67 @@ fun CameraCaptureDialog(
     }
 }
 
+internal fun resolvePreferredCameraSelector(
+    hasBackCamera: Boolean,
+    hasFrontCamera: Boolean,
+): CameraSelector? = when {
+    hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
+    hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+    else -> null
+}
+
 @Composable
-private fun CameraContent(createFile: () -> File, onCaptured: (File) -> Unit) {
+private fun CameraContent(
+    createFile: () -> File,
+    onCaptured: (File) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentCreateFile by rememberUpdatedState(createFile)
+    val currentOnCaptured by rememberUpdatedState(onCaptured)
+    val active = remember { AtomicBoolean(true) }
     var capturing by remember { mutableStateOf(false) }
-    val controller = remember {
-        LifecycleCameraController(context).apply {
+    var cameraReady by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+
+    val controller = remember(context) {
+        LifecycleCameraController(context.applicationContext).apply {
             setEnabledUseCases(CameraController.IMAGE_CAPTURE)
-            cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
         }
     }
-    DisposableEffect(lifecycleOwner) {
-        controller.bindToLifecycle(lifecycleOwner)
-        onDispose { controller.unbind() }
+
+    DisposableEffect(controller, lifecycleOwner) {
+        active.set(true)
+        cameraReady = false
+        cameraError = null
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        controller.initializationFuture.addListener(
+            {
+                if (!active.get()) return@addListener
+                try {
+                    controller.initializationFuture.get()
+                    val selector = resolvePreferredCameraSelector(
+                        hasBackCamera = controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA),
+                        hasFrontCamera = controller.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA),
+                    )
+                    if (selector == null) {
+                        cameraError = "当前设备没有可用的摄像头"
+                        return@addListener
+                    }
+                    controller.cameraSelector = selector
+                    controller.bindToLifecycle(lifecycleOwner)
+                    cameraReady = true
+                } catch (_: Exception) {
+                    if (active.get()) cameraError = "相机初始化失败，请返回重试"
+                }
+            },
+            mainExecutor,
+        )
+        onDispose {
+            active.set(false)
+            controller.unbind()
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -126,8 +175,23 @@ private fun CameraContent(createFile: () -> File, onCaptured: (File) -> Unit) {
                     this.controller = controller
                 }
             },
+            update = { preview ->
+                if (preview.controller !== controller) preview.controller = controller
+            },
             modifier = Modifier.fillMaxSize(),
         )
+        cameraError?.let { message ->
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(message, color = Color.White)
+                Spacer(Modifier.height(16.dp))
+                LedgerButton(onClick = onDismiss) { Text("返回") }
+            }
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -144,25 +208,45 @@ private fun CameraContent(createFile: () -> File, onCaptured: (File) -> Unit) {
         ) {
             LedgerIconButton(
                 onClick = {
-                    if (capturing) return@LedgerIconButton
+                    if (!cameraReady || capturing || cameraError != null) return@LedgerIconButton
                     capturing = true
-                    val file = createFile()
-                    controller.takePicture(
-                        ImageCapture.OutputFileOptions.Builder(file).build(),
-                        ContextCompat.getMainExecutor(context),
-                        object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                capturing = false
-                                onCaptured(file)
-                            }
+                    val file = try {
+                        currentCreateFile()
+                    } catch (_: Exception) {
+                        capturing = false
+                        cameraError = "无法创建照片文件，请检查剩余空间"
+                        return@LedgerIconButton
+                    }
+                    try {
+                        controller.takePicture(
+                            ImageCapture.OutputFileOptions.Builder(file).build(),
+                            ContextCompat.getMainExecutor(context),
+                            object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                    if (!active.get()) {
+                                        file.delete()
+                                        return
+                                    }
+                                    capturing = false
+                                    currentOnCaptured(file)
+                                }
 
-                            override fun onError(exception: ImageCaptureException) {
-                                capturing = false
-                                file.delete()
-                            }
-                        },
-                    )
+                                override fun onError(exception: ImageCaptureException) {
+                                    file.delete()
+                                    if (active.get()) {
+                                        capturing = false
+                                        cameraError = "拍照失败，请返回重试"
+                                    }
+                                }
+                            },
+                        )
+                    } catch (_: Exception) {
+                        file.delete()
+                        capturing = false
+                        cameraError = "相机尚未就绪，请返回重试"
+                    }
                 },
+                enabled = cameraReady && !capturing && cameraError == null,
                 size = 70.dp,
                 tint = Color.White,
             ) {

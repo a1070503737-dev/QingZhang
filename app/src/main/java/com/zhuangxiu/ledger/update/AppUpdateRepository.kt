@@ -27,17 +27,43 @@ class AppUpdateRepository @Inject constructor(
     private val directory get() = File(context.cacheDir, "updates").apply { mkdirs() }
 
     suspend fun check(): AppRelease? = withContext(Dispatchers.IO) {
-        val release = publicFeed.latest()
         val coroutine = currentCoroutineContext()
-        coroutine.ensureActive()
-        release.takeIf {
-            it.version > requireNotNull(AppVersion.parse(BuildConfig.VERSION_NAME)) &&
-                requireNotNull(it.versionCode) > BuildConfig.VERSION_CODE
+        checkRelease(
+            publicLatest = publicFeed::latest,
+            tokenProvider = { runCatching { token() }.getOrDefault("") },
+            fallbackLatest = { checkWith(http) },
+            currentVersion = requireNotNull(AppVersion.parse(BuildConfig.VERSION_NAME)),
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            ensureActive = coroutine::ensureActive,
+        )
+    }
+
+    internal suspend fun checkRelease(
+        publicLatest: () -> AppRelease,
+        tokenProvider: () -> String,
+        fallbackLatest: suspend () -> AppRelease?,
+        currentVersion: AppVersion,
+        currentVersionCode: Int,
+        ensureActive: () -> Unit,
+    ): AppRelease? {
+        val release = try {
+            publicLatest()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (publicError: IOException) {
+            val fallbackToken = tokenProvider()
+            if (fallbackToken.isBlank()) throw publicError
+            ensureActive()
+            return fallbackLatest()?.takeIf { it.version > currentVersion }
+        }
+        ensureActive()
+        return release.takeIf {
+            it.version > currentVersion && requireNotNull(it.versionCode) > currentVersionCode
         }?.let { update ->
             val delta = update.delta?.takeIf {
                 val base = installedApk(it) ?: return@takeIf false
                 try {
-                    VerifiedDownload.sha256(base) { coroutine.ensureActive() } == it.baseSha256
+                    VerifiedDownload.sha256(base, ensureActive) == it.baseSha256
                 } catch (_: IOException) {
                     false
                 } catch (_: SecurityException) {

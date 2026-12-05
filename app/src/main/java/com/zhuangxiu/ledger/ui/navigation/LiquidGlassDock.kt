@@ -5,6 +5,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,13 +59,81 @@ internal fun rememberDockBackdrop(): DockBackdrop? {
 
 internal fun Modifier.recordDockBackdrop(backdrop: DockBackdrop?): Modifier {
     if (backdrop == null) return this
-    return onGloballyPositioned { backdrop.originInRoot = it.positionInRoot() }.drawWithContent {
+    return onGloballyPositioned { coords ->
+        val pos = coords.positionInRoot()
+        if (backdrop.originInRoot != pos) backdrop.originInRoot = pos
+    }.drawWithContent {
         if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
             backdrop.layer.record { this@drawWithContent.drawContent() }
             drawLayer(backdrop.layer)
         } else {
             drawContent()
         }
+    }
+}
+
+private class DockDrawCache {
+    val dockPath = Path()
+    val lensPath = Path()
+    val edgeOuterPath = Path()
+    val edgeInnerPath = Path()
+
+    private var cachedDockSize = Size.Unspecified
+    private var cachedLensBounds = Rect.Zero
+    private var cachedRaised = Float.NaN
+    private var cachedDark = false
+    private var cachedPrimary = Color.Unspecified
+    private var cachedOutline = Color.Unspecified
+    private var cachedTertiary = Color.Unspecified
+    private var cachedWash: Brush? = null
+    private var cachedRim: Brush? = null
+
+    fun dockCapsule(size: Size): Path {
+        if (size != cachedDockSize) {
+            cachedDockSize = size
+            dockPath.setCapsule(Rect(Offset.Zero, size))
+        }
+        return dockPath
+    }
+
+    fun lensBrushes(bounds: Rect, raised: Float, dark: Boolean, colors: ColorScheme): Pair<Brush, Brush> {
+        val wash = cachedWash
+        val rim = cachedRim
+        if (wash != null && rim != null &&
+            bounds == cachedLensBounds &&
+            raised == cachedRaised &&
+            dark == cachedDark &&
+            colors.primary == cachedPrimary &&
+            colors.outline == cachedOutline &&
+            colors.tertiary == cachedTertiary
+        ) {
+            return wash to rim
+        }
+        val newWash = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = (if (dark) 0.12f else 0.22f) + 0.04f * raised),
+            0.5f to colors.primary.copy(alpha = (if (dark) 0.20f else 0.16f) - 0.12f * raised),
+            1f to colors.primary.copy(alpha = (if (dark) 0.21f else 0.13f) - 0.06f * raised),
+            startY = bounds.top,
+            endY = bounds.bottom,
+        )
+        val newRim = Brush.linearGradient(
+            0f to Color.White.copy(alpha = (if (dark) 0.50f else 0.84f) + 0.12f * raised),
+            0.35f to Color.White.copy(alpha = if (dark) 0.25f else 0.52f),
+            0.63f to colors.outline.copy(alpha = 0.24f),
+            0.84f to colors.tertiary.copy(alpha = 0.19f + 0.32f * raised),
+            1f to Color.White.copy(alpha = if (dark) 0.37f else 0.77f),
+            start = bounds.topLeft,
+            end = bounds.bottomRight,
+        )
+        cachedLensBounds = bounds
+        cachedRaised = raised
+        cachedDark = dark
+        cachedPrimary = colors.primary
+        cachedOutline = colors.outline
+        cachedTertiary = colors.tertiary
+        cachedWash = newWash
+        cachedRim = newRim
+        return newWash to newRim
     }
 }
 
@@ -99,88 +168,99 @@ internal fun LiquidGlassDock(
     val refraction = remember(density) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) DockLensRefraction(density) else null
     }
+    val drawCache = remember { DockDrawCache() }
     var originInRoot by remember { mutableStateOf(Offset.Zero) }
 
-    Box(modifier.onGloballyPositioned { originInRoot = it.positionInRoot() }.drawWithContent {
-        if (size.isEmpty()) return@drawWithContent
-        val slot = position().coerceIn(0f, TABS.lastIndex.toFloat())
-        val raised = maxOf(lift().coerceIn(0f, 1f), 1.5f * abs(slot - slot.roundToInt()))
-        val visualSlot = if (layoutDirection == LayoutDirection.Ltr) slot else TABS.lastIndex - slot
-        val cellWidth = size.width / TABS.size
-        val lensSize = Size(
-            (cellWidth - 10.dp.toPx() + 24.dp.toPx() * raised).coerceAtLeast(1f),
-            (size.height - 10.dp.toPx() + 15.dp.toPx() * raised).coerceAtLeast(1f),
-        )
-        val lensCenter = Offset((visualSlot + 0.5f) * cellWidth, size.height / 2f)
-        val lensBounds = Rect(lensCenter - Offset(lensSize.width / 2f, lensSize.height / 2f), lensSize)
-        val lensPath = capsulePath(lensBounds)
-        val lensEdge = minOf((4f + 5f * raised).dp.toPx(), lensSize.minDimension / 3f)
-        val magnification = 1f + 0.08f * raised
-        val edgeMagnification = 1.04f + 0.09f * raised
-        val dockBounds = Rect(Offset.Zero, size)
-        val padding = 14.dp.roundToPx()
-        val margin = Offset(padding.toFloat(), padding.toFloat())
-        val hardware = drawContext.canvas.nativeCanvas.isHardwareAccelerated
-        if (hardware && backdrop != null && backdrop.layer.size != IntSize.Zero) {
-            val shift = backdrop.originInRoot - originInRoot
-            edgeLayer.renderEffect = blur
-            edgeLayer.record(
-                size = IntSize(size.width.roundToInt() + padding * 2, size.height.roundToInt() + padding * 2),
-            ) {
-                translate(shift.x + margin.x, shift.y + margin.y) { drawLayer(backdrop.layer) }
+    Box(
+        modifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                if (originInRoot != pos) originInRoot = pos
             }
-            drawGlassEdge(edgeLayer, margin, dockBounds, 3.dp.toPx(), scale = 1.016f)
-            if (raised > 0f) {
-                clipPath(lensPath) {
-                    scale(magnification, lensCenter) {
-                        translate(shift.x, shift.y) { drawLayer(backdrop.layer) }
+            .drawWithContent {
+                if (size.isEmpty()) return@drawWithContent
+                val slot = position().coerceIn(0f, TABS.lastIndex.toFloat())
+                val raised = maxOf(lift().coerceIn(0f, 1f), 1.5f * abs(slot - slot.roundToInt()))
+                val visualSlot = if (layoutDirection == LayoutDirection.Ltr) slot else TABS.lastIndex - slot
+                val cellWidth = size.width / TABS.size
+                val lensSize = Size(
+                    (cellWidth - 10.dp.toPx() + 24.dp.toPx() * raised).coerceAtLeast(1f),
+                    (size.height - 10.dp.toPx() + 15.dp.toPx() * raised).coerceAtLeast(1f),
+                )
+                val lensCenter = Offset((visualSlot + 0.5f) * cellWidth, size.height / 2f)
+                val lensBounds = Rect(lensCenter - Offset(lensSize.width / 2f, lensSize.height / 2f), lensSize)
+                val lensPath = drawCache.lensPath.apply { setCapsule(lensBounds) }
+                val lensEdge = minOf((4f + 5f * raised).dp.toPx(), lensSize.minDimension / 3f)
+                val magnification = 1f + 0.08f * raised
+                val edgeMagnification = 1.04f + 0.09f * raised
+                val dockBounds = Rect(Offset.Zero, size)
+                val dockPath = drawCache.dockCapsule(size)
+                val padding = 14.dp.roundToPx()
+                val margin = Offset(padding.toFloat(), padding.toFloat())
+                val hardware = drawContext.canvas.nativeCanvas.isHardwareAccelerated
+                if (hardware && backdrop != null && backdrop.layer.size != IntSize.Zero) {
+                    val shift = backdrop.originInRoot - originInRoot
+                    if (edgeLayer.renderEffect !== blur) edgeLayer.renderEffect = blur
+                    edgeLayer.record(
+                        size = IntSize(size.width.roundToInt() + padding * 2, size.height.roundToInt() + padding * 2),
+                    ) {
+                        translate(shift.x + margin.x, shift.y + margin.y) { drawLayer(backdrop.layer) }
                     }
+                    drawGlassEdge(
+                        layer = edgeLayer,
+                        margin = margin,
+                        bounds = dockBounds,
+                        depth = 3.dp.toPx(),
+                        scale = 1.016f,
+                        outerPath = drawCache.edgeOuterPath,
+                        innerPath = drawCache.edgeInnerPath,
+                    )
+                    if (raised > 0f) {
+                        clipPath(lensPath) {
+                            scale(magnification, lensCenter) {
+                                translate(shift.x, shift.y) { drawLayer(backdrop.layer) }
+                            }
+                        }
+                    }
+                    drawGlassEdge(
+                        layer = edgeLayer,
+                        margin = margin,
+                        bounds = lensBounds,
+                        depth = lensEdge,
+                        scale = edgeMagnification,
+                        outerPath = drawCache.edgeOuterPath,
+                        innerPath = drawCache.edgeInnerPath,
+                    )
                 }
-            }
-            drawGlassEdge(edgeLayer, margin, lensBounds, lensEdge, scale = edgeMagnification)
-        }
 
-        clipPath(capsulePath(dockBounds)) { drawRect(glassTint) }
-        drawGlassOutline(dockBounds, glassRim, 1.dp.toPx())
-        val lensWash = Brush.verticalGradient(
-            0f to Color.White.copy(alpha = (if (dark) 0.12f else 0.22f) + 0.04f * raised),
-            0.5f to colors.primary.copy(alpha = (if (dark) 0.20f else 0.16f) - 0.12f * raised),
-            1f to colors.primary.copy(alpha = (if (dark) 0.21f else 0.13f) - 0.06f * raised),
-            startY = lensBounds.top,
-            endY = lensBounds.bottom,
-        )
-        drawRoundRect(
-            brush = lensWash,
-            topLeft = lensBounds.topLeft,
-            size = lensSize,
-            cornerRadius = CornerRadius(lensSize.minDimension / 2f),
-        )
-        if (hardware && raised > 0.01f) {
-            tabLayer.record { this@drawWithContent.drawContent() }
-            if (refraction != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                tabLayer.renderEffect = refraction.effect(lensCenter, lensSize, raised)
-                drawLayer(tabLayer)
-            } else {
-                clipPath(lensPath, ClipOp.Difference) { drawLayer(tabLayer) }
-                clipPath(lensPath) { scale(magnification, lensCenter) { drawLayer(tabLayer) } }
-            }
-        } else {
-            drawContent()
-        }
-        drawGlassOutline(
-            lensBounds,
-            Brush.linearGradient(
-                0f to Color.White.copy(alpha = (if (dark) 0.50f else 0.84f) + 0.12f * raised),
-                0.35f to Color.White.copy(alpha = if (dark) 0.25f else 0.52f),
-                0.63f to colors.outline.copy(alpha = 0.24f),
-                0.84f to colors.tertiary.copy(alpha = 0.19f + 0.32f * raised),
-                1f to Color.White.copy(alpha = if (dark) 0.37f else 0.77f),
-                start = lensBounds.topLeft,
-                end = lensBounds.bottomRight,
-            ),
-            (0.9f + 0.3f * raised).dp.toPx(),
-        )
-    }) { content() }
+                clipPath(dockPath) { drawRect(glassTint) }
+                drawGlassOutline(dockBounds, glassRim, 1.dp.toPx())
+                val (lensWash, lensOutlineBrush) = drawCache.lensBrushes(lensBounds, raised, dark, colors)
+                drawRoundRect(
+                    brush = lensWash,
+                    topLeft = lensBounds.topLeft,
+                    size = lensSize,
+                    cornerRadius = CornerRadius(lensSize.minDimension / 2f),
+                )
+                if (hardware && raised > 0.01f) {
+                    tabLayer.record { this@drawWithContent.drawContent() }
+                    if (refraction != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        tabLayer.renderEffect = refraction.effect(lensCenter, lensSize, raised)
+                        drawLayer(tabLayer)
+                    } else {
+                        clipPath(lensPath, ClipOp.Difference) { drawLayer(tabLayer) }
+                        clipPath(lensPath) { scale(magnification, lensCenter) { drawLayer(tabLayer) } }
+                    }
+                } else {
+                    drawContent()
+                }
+                drawGlassOutline(
+                    lensBounds,
+                    lensOutlineBrush,
+                    (0.9f + 0.3f * raised).dp.toPx(),
+                )
+            },
+    ) { content() }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -232,10 +312,20 @@ private const val DockLensShader = """
     }
 """
 
-private fun DrawScope.drawGlassEdge(layer: GraphicsLayer, margin: Offset, bounds: Rect, depth: Float, scale: Float) {
+private fun DrawScope.drawGlassEdge(
+    layer: GraphicsLayer,
+    margin: Offset,
+    bounds: Rect,
+    depth: Float,
+    scale: Float,
+    outerPath: Path,
+    innerPath: Path,
+) {
     val innerBounds = bounds.deflate(depth.coerceAtMost(bounds.minDimension / 3f))
-    clipPath(capsulePath(bounds)) {
-        clipPath(capsulePath(innerBounds), ClipOp.Difference) {
+    outerPath.setCapsule(bounds)
+    innerPath.setCapsule(innerBounds)
+    clipPath(outerPath) {
+        clipPath(innerPath, ClipOp.Difference) {
             scale(scale, bounds.center) {
                 translate(-margin.x, -margin.y) { drawLayer(layer) }
             }
@@ -243,7 +333,8 @@ private fun DrawScope.drawGlassEdge(layer: GraphicsLayer, margin: Offset, bounds
     }
 }
 
-private fun capsulePath(bounds: Rect): Path = Path().apply {
+private fun Path.setCapsule(bounds: Rect) {
+    rewind()
     addRoundRect(RoundRect(bounds, CornerRadius(minOf(bounds.width, bounds.height) / 2f)))
 }
 

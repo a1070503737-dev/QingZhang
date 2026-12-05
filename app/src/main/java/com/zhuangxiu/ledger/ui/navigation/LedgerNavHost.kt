@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,7 +116,7 @@ internal fun LedgerNavHost(
     val scope = rememberCoroutineScope()
     val homeSnackbarHostState = remember { SnackbarHostState() }
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+    val currentRoute by remember { derivedStateOf { backStackEntry?.destination?.route } }
 
     val header: @Composable () -> Unit = {
         BookHeader(bookState, dailyViewModel::select)
@@ -161,13 +162,23 @@ internal fun LedgerNavHost(
     }
 
     var entryBookPicker by rememberSaveable { mutableStateOf<EntryBookPicker?>(null) }
-    val currentActiveBook = bookState.selected?.takeUnless { it.archived || bookState.all }
-    val activeBooks = bookState.books.filterNot { it.archived }
-    val activeDailyBooks = activeBooks.filter { it.kind == BookKind.DAILY }
+    val currentActiveBook = remember(bookState.selected, bookState.all) {
+        bookState.selected?.takeUnless { it.archived || bookState.all }
+    }
+    val activeBooks = remember(bookState.books) { bookState.books.filterNot { it.archived } }
+    val activeDailyBooks = remember(activeBooks) { activeBooks.filter { it.kind == BookKind.DAILY } }
+    val allBookNames = remember(bookState.books, bookState.all) {
+        if (bookState.all) bookState.books.associate { it.id to it.name } else emptyMap()
+    }
+    val archivedBookIds = remember(bookState.books) {
+        bookState.books.filter { it.archived }.map { it.id }.toSet()
+    }
     var voiceBookId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val voiceBook = currentActiveBook?.takeIf { it.kind == BookKind.DAILY }
-        ?: activeDailyBooks.firstOrNull { it.id == voiceBookId }
-        ?: activeDailyBooks.singleOrNull()
+    val voiceBook = remember(currentActiveBook, activeDailyBooks, voiceBookId) {
+        currentActiveBook?.takeIf { it.kind == BookKind.DAILY }
+            ?: activeDailyBooks.firstOrNull { it.id == voiceBookId }
+            ?: activeDailyBooks.singleOrNull()
+    }
     val openQuickEntry: () -> Unit = {
         when {
             currentActiveBook != null -> addToBook(currentActiveBook)
@@ -253,8 +264,10 @@ internal fun LedgerNavHost(
         onShortcutHandled()
     }
 
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val showBottomBar = !imeVisible && currentRoute == Routes.BILLS
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeVisible by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    val showBottomBar by remember { derivedStateOf { !imeVisible && currentRoute == Routes.BILLS } }
     val billsDockBackdrop = rememberDockBackdrop()
 
     LedgerBackground(
@@ -314,10 +327,10 @@ internal fun LedgerNavHost(
                                         entryAction = entryAction,
                                         onEdit = openEntryEdit,
                                         onProjects = projectBook?.let { book -> { navController.navigate(Routes.projects(book.id)) } },
-                                        bookNames = if (bookState.all) bookState.books.associate { it.id to it.name } else emptyMap(),
+                                        bookNames = allBookNames,
                                         canAdd = canAdd,
                                         readOnly = archivedBook != null,
-                                        archivedBookIds = bookState.books.filter { it.archived }.map { it.id }.toSet(),
+                                        archivedBookIds = archivedBookIds,
                                         snackbarHostState = homeSnackbarHostState,
                                         onDelete = { id ->
                                             dailyViewModel.deleteEntry(id) { result ->
@@ -352,7 +365,7 @@ internal fun LedgerNavHost(
                                     onMonth = dailyViewModel::month,
                                     onToday = dailyViewModel::currentMonth,
                                     onEdit = openEntryEdit.takeUnless { !bookState.all && bookState.selected?.archived == true },
-                                    bookNames = if (bookState.all) bookState.books.associate { it.id to it.name } else emptyMap(),
+                                    bookNames = allBookNames,
                                 )
                             }
                             Routes.BOOKS -> {

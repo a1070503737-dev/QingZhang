@@ -53,15 +53,21 @@ class ReminderChecker @Inject constructor(
 
     /**
      * 检查预算：用到 80% 预警、超过 100% 提醒。
-     * 同一项预算的同一档位只通知一次；花费回落后标记会清除，再次触发时会重新通知。
+     * 覆盖所有未归档的装修账本（包括新建的装修账本，不再硬编码旧账本 id=2）。
+     * 同一项预算的同一档位只通知一次；无通知权限或发送失败时不标记为已通知，待授权后可正常提醒。
      */
     suspend fun checkBudgets() {
         val settings = settingsRepository.reminderSettings.first()
-        if (!settings.budgetAlertEnabled || dailyRepository.book(2L)?.archived != false) return
+        if (!settings.budgetAlertEnabled) return
+        val activeRenovationBookIds = dailyRepository.books.first()
+            .filter { !it.archived && it.kind == com.zhuangxiu.ledger.data.db.BookKind.RENOVATION }
+            .map { it.id }
+            .toSet()
+        if (activeRenovationBookIds.isEmpty()) return
         val items = BudgetCalculator.budgetItems(
             budgets = budgetRepository.listAll(),
             categories = categoryRepository.observeAll().first(),
-            expenses = expenseRepository.listAll().filter { it.expense.bookId == 2L },
+            expenses = expenseRepository.listAll().filter { it.expense.bookId in activeRenovationBookIds },
         )
         val notified = settingsRepository.notifiedBudgetKeys()
         val active = HashSet<String>()
@@ -69,16 +75,18 @@ class ReminderChecker @Inject constructor(
             val level = item.usage.level
             if (level != BudgetLevel.WARNING && level != BudgetLevel.OVER) continue
             val key = "${item.categoryId}:${level.name}"
-            active += key
-            // 超支时把预警档也视为已通知，避免金额回落到 80%~100% 时再弹一次
-            if (level == BudgetLevel.OVER) active += "${item.categoryId}:${BudgetLevel.WARNING.name}"
-            if (key in notified) continue
-            if (!notifier.canNotify()) {
-                // 没有通知权限时不记为已通知，等有权限后再提醒
-                active -= key
+            val warningKey = "${item.categoryId}:${BudgetLevel.WARNING.name}"
+            if (key in notified) {
+                active += key
+                if (level == BudgetLevel.OVER) active += warningKey
                 continue
             }
-            if (level == BudgetLevel.OVER) {
+            if (!notifier.canNotify()) {
+                // 没有通知权限时不记为已通知；若先前已发过预警档，仅保留原记录，不误标当前或预警档。
+                if (level == BudgetLevel.OVER && warningKey in notified) active += warningKey
+                continue
+            }
+            val sent = if (level == BudgetLevel.OVER) {
                 notifier.notifyBudget(
                     item.categoryId,
                     title = "${item.name}已超支",
@@ -91,6 +99,13 @@ class ReminderChecker @Inject constructor(
                     title = "${item.name}已使用 ${item.usage.percent}%",
                     text = "预算 ${Money.format(item.usage.budgetCents)}，还剩 ${Money.format(item.usage.remainingCents)}",
                 )
+            }
+            if (sent) {
+                active += key
+                // 超支通知发出后把预警档也视为已通知，避免金额回落到 80%~100% 时再弹一次
+                if (level == BudgetLevel.OVER) active += warningKey
+            } else if (level == BudgetLevel.OVER && warningKey in notified) {
+                active += warningKey
             }
         }
         settingsRepository.setNotifiedBudgetKeys(active)

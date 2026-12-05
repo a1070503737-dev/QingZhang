@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -98,9 +100,15 @@ internal fun LedgerTabPages(
     val request by entry.savedStateHandle.getStateFlow<String?>(RequestedTabKey, null).collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var editingBook by rememberSaveable { mutableStateOf(false) }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeVisible by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     val dockBackdrop = rememberDockBackdrop()
-    val showDock = !editingBook && !imeVisible
+    val showDock by remember { derivedStateOf { !editingBook && !imeVisible } }
+    val currentTabRoute by remember(pager) { derivedStateOf { TABS[pager.currentPage].route } }
+    val canHandleBack by remember(initialRoute, pager) {
+        derivedStateOf { initialRoute == Routes.HOME && pager.settledPage != 0 && !editingBook }
+    }
     val haptics by rememberUpdatedState(LocalHapticFeedback.current)
     LaunchedEffect(pager, showDock) {
         if (!showDock) return@LaunchedEffect
@@ -117,12 +125,15 @@ internal fun LedgerTabPages(
             }
         }
     }
-    val openTab: (String) -> Unit = { route ->
-        val index = tabIndexOf(route)
-        if (index >= 0) {
-            scope.launch { pager.animateScrollToPage(index, animationSpec = tween(260)) }
+    val openTab: (String) -> Unit = remember(pager, scope) {
+        { route ->
+            val index = tabIndexOf(route)
+            if (index >= 0) {
+                scope.launch { pager.animateScrollToPage(index, animationSpec = tween(260)) }
+            }
         }
     }
+    val pagerPosition = remember(pager) { { pager.currentPage + pager.currentPageOffsetFraction } }
     LaunchedEffect(request) {
         val index = tabIndexOf(request)
         if (index >= 0) {
@@ -130,7 +141,7 @@ internal fun LedgerTabPages(
             openTab(TABS[index].route)
         }
     }
-    BackHandler(enabled = initialRoute == Routes.HOME && pager.settledPage != 0 && !editingBook) {
+    BackHandler(enabled = canHandleBack) {
         openTab(Routes.HOME)
     }
     Box(Modifier.fillMaxSize()) {
@@ -138,20 +149,21 @@ internal fun LedgerTabPages(
             state = pager,
             modifier = Modifier.fillMaxSize().recordDockBackdrop(if (showDock) dockBackdrop else null),
             beyondViewportPageCount = 1,
-            userScrollEnabled = !editingBook && !imeVisible,
+            userScrollEnabled = showDock,
             key = { TABS[it].route },
         ) { page ->
-            val semantics = if (page == pager.settledPage) Modifier else Modifier.clearAndSetSemantics {}
+            val isSettled by remember(pager, page) { derivedStateOf { page == pager.settledPage } }
+            val semantics = if (isSettled) Modifier else Modifier.clearAndSetSemantics {}
             Box(Modifier.fillMaxSize().then(semantics)) {
                 content(TABS[page].route, openTab) { editingBook = it }
             }
         }
         if (showDock) {
             LedgerBottomBar(
-                current = TABS[pager.currentPage].route,
+                current = currentTabRoute,
                 onNavigate = openTab,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                pagePosition = { pager.currentPage + pager.currentPageOffsetFraction },
+                pagePosition = pagerPosition,
                 backdrop = dockBackdrop,
             )
         }
@@ -170,21 +182,25 @@ internal fun LedgerBottomBar(
     val changeTab by rememberUpdatedState(onNavigate)
     val activeRoute by rememberUpdatedState(current)
     val activePage by rememberUpdatedState(selected)
+    val currentPagePosition by rememberUpdatedState(pagePosition)
     val haptics by rememberUpdatedState(LocalHapticFeedback.current)
     val scope = rememberCoroutineScope()
     var scrubPosition by remember { mutableFloatStateOf(Float.NaN) }
     var dragging by remember { mutableStateOf(false) }
     val tabInteractions = remember { TABS.map { MutableInteractionSource() } }
-    val pressed = tabInteractions.map { it.collectIsPressedAsState().value }.any { it }
+    val pressedStates = tabInteractions.map { it.collectIsPressedAsState() }
+    val anyPressed by remember(pressedStates) { derivedStateOf { pressedStates.any { it.value } } }
     val lift by animateFloatAsState(
-        if (dragging || pressed) 1f else 0f,
+        if (dragging || anyPressed) 1f else 0f,
         spring(dampingRatio = 0.78f, stiffness = 510f),
         label = "Dock lens lift",
     )
-    val position = { if (scrubPosition.isNaN()) pagePosition?.invoke() ?: selected.toFloat() else scrubPosition }
+    val position = remember {
+        { if (scrubPosition.isNaN()) currentPagePosition?.invoke() ?: activePage.toFloat() else scrubPosition }
+    }
     val direction = LocalLayoutDirection.current
     val colors = MaterialTheme.colorScheme
-    val activeTint = lerp(colors.onSurface, colors.primary, 0.65f)
+    val activeTint = remember(colors.onSurface, colors.primary) { lerp(colors.onSurface, colors.primary, 0.65f) }
     Box(
         modifier.fillMaxWidth().navigationBarsPadding()
             .padding(start = 14.dp, end = 14.dp, bottom = DockBottomGap),
@@ -230,41 +246,71 @@ internal fun LedgerBottomBar(
         ) {
             LiquidGlassDock(backdrop, position, lift = { lift }, modifier = Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize().selectableGroup()) {
-                    val visualPosition = position()
                     TABS.forEachIndexed { index, tab ->
-                        val selection = (1f - abs(visualPosition - index)).coerceIn(0f, 1f)
-                        val tint = lerp(colors.onSurfaceVariant, activeTint, selection)
-                        val interaction = tabInteractions[index]
-                        val focused by interaction.collectIsFocusedAsState()
-                        val focusOutline = if (focused) Modifier.border(1.dp, colors.primary, CircleShape) else Modifier
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight().selectable(
-                                selected = index == selected,
-                                interactionSource = interaction,
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = {
-                                    if (tab.route != current) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                        onNavigate(tab.route)
-                                    }
-                                },
-                            ).padding(horizontal = 4.dp, vertical = 3.dp).then(focusOutline),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                        ) {
-                            Icon(tab.icon, null, tint = tint, modifier = Modifier.size(23.dp))
-                            Text(
-                                tab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        DockTabItem(
+                            tab = tab,
+                            index = index,
+                            selected = index == selected,
+                            position = position,
+                            interaction = tabInteractions[index],
+                            inactiveTint = colors.onSurfaceVariant,
+                            activeTint = activeTint,
+                            focusColor = colors.primary,
+                            onClick = {
+                                if (tab.route != activeRoute) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    changeTab(tab.route)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DockTabItem(
+    tab: Tab,
+    index: Int,
+    selected: Boolean,
+    position: () -> Float,
+    interaction: MutableInteractionSource,
+    inactiveTint: Color,
+    activeTint: Color,
+    focusColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focused by interaction.collectIsFocusedAsState()
+    val selection by remember(index, position) {
+        derivedStateOf { (1f - abs(position() - index)).coerceIn(0f, 1f) }
+    }
+    val tint = lerp(inactiveTint, activeTint, selection)
+    val focusOutline = if (focused) Modifier.border(1.dp, focusColor, CircleShape) else Modifier
+    Column(
+        modifier
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .then(focusOutline),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        Icon(tab.icon, null, tint = tint, modifier = Modifier.size(23.dp))
+        Text(
+            tab.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
