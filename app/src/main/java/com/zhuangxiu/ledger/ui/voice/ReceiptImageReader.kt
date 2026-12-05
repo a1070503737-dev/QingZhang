@@ -23,19 +23,15 @@ import kotlinx.coroutines.withContext
 
 internal class ReceiptImageReader @Inject constructor(@ApplicationContext context: Context) {
     private val decoder = ReceiptImageDecoder(context)
-    private val tesseract = TesseractReceiptReader(context)
 
     suspend fun read(uri: Uri): String = withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()
         val (bitmap, rotation) = decoder.decode(uri, job::ensureActive)
         try {
-            recognizeReceiptText(
-                primary = { receiptLines(recognize(bitmap, rotation)) },
-                fallback = {
-                    job.ensureActive()
-                    tesseract.read(bitmap, rotation)
-                },
-            )
+            recognizeReceiptText {
+                job.ensureActive()
+                receiptLines(recognize(bitmap, rotation))
+            }
         } finally {
             bitmap.recycle()
         }
@@ -48,7 +44,7 @@ internal class ReceiptImageReader @Inject constructor(@ApplicationContext contex
             try {
                 return task.await()
             } catch (cancelled: CancellationException) {
-                if (currentCoroutineContext().isActive) throw IOException("主识别任务提前结束")
+                if (currentCoroutineContext().isActive) throw IOException("文字识别任务提前结束")
                 // The task can outlive a dismissed review and still use its bitmap.
                 withContext(NonCancellable) { runCatching { task.await() } }
                 throw cancelled
@@ -67,29 +63,24 @@ internal class ReceiptImageReader @Inject constructor(@ApplicationContext contex
     }
 }
 
-internal suspend fun recognizeReceiptText(primary: suspend () -> String, fallback: suspend () -> String): String {
-    val first = attemptReceiptOcr(primary)
-    first.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
-    return attemptReceiptOcr(fallback).getOrElse { backupError ->
-        val primaryError = first.exceptionOrNull()
-        val primaryDetail = when (primaryError) {
-            null -> "无文字"
-            is MlKitException -> "OCR ${primaryError.errorCode}"
-            else -> primaryError.javaClass.simpleName
-        }
-        val backupDetail = (backupError as? ReceiptImageException)?.message ?: backupError.javaClass.simpleName
-        throw ReceiptImageException("本机文字识别失败（主识别 $primaryDetail，备用识别 $backupDetail）")
-    }
-}
-
-private suspend fun attemptReceiptOcr(read: suspend () -> String): Result<String> = try {
-    Result.success(read())
+internal suspend fun recognizeReceiptText(recognize: suspend () -> String): String = try {
+    recognize().trim()
 } catch (cancelled: CancellationException) {
     throw cancelled
+} catch (error: ReceiptImageException) {
+    throw error
 } catch (error: Exception) {
-    Result.failure(error)
+    throw ReceiptImageException(formatReceiptOcrFailure(error))
 } catch (error: LinkageError) {
-    Result.failure(error)
+    throw ReceiptImageException(formatReceiptOcrFailure(error))
+}
+
+private fun formatReceiptOcrFailure(error: Throwable): String {
+    val detail = when (error) {
+        is MlKitException -> "OCR ${error.errorCode}"
+        else -> error.javaClass.simpleName
+    }
+    return "本机文字识别失败（$detail）"
 }
 
 internal fun formatReceiptLines(input: List<Pair<Rect, String>>): String {

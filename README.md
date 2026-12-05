@@ -2,7 +2,7 @@
 
 > 一款面向 Android 的轻量记账应用。日常收支与装修账本放在一起管理，优先本地存储，支持按需备份和导入账单。
 
-**当前正式版：v1.3.47** ｜ **系统要求：Android 8.0（API 26）及以上** ｜ **包名：`com.zhuangxiu.ledger`**
+**当前正式版：v1.3.48** ｜ **系统要求：Android 8.0（API 26）及以上（arm64-v8a）** ｜ **包名：`com.zhuangxiu.ledger`**
 
 [🌐 轻账下载官网](https://a1070503737-dev.github.io/QingZhang/) · [⬇️ 下载最新 APK](https://github.com/a1070503737-dev/QingZhang/releases/latest/download/renovation-ledger-latest.apk) · [查看最新发行版](https://github.com/a1070503737-dev/QingZhang/releases/latest) · [版本列表](https://github.com/a1070503737-dev/QingZhang/releases)
 
@@ -18,15 +18,15 @@
 | 应用内更新 | 从 GitHub Releases 检查更新，匹配时优先下载增量包，安装前由 Android 确认 |
 | 意见反馈 | 在应用内匿名提交使用体验和建议，联系方式选填 |
 
-应用支持在首页「本月明细」长按账目编辑或删除（删除后可通过底部提示即时撤销），首页右下角按钮点按手动记账、长按语音记账（滑离按钮可取消识别），记账页内支持图片识图记账。
+应用支持在首页「本月明细」长按账目编辑或删除（删除后可通过底部提示即时撤销），首页右下角按钮点按手动记账、长按语音记账（滑离按钮可即时取消），记账页内支持基于离线 ML Kit 中文 OCR 的图片识图记账。
 
 ## 📲 安装与更新
 
-1. **首次安装**：从上方的「查看最新发行版」或轻账官网获取正式安装包，在 Android 手机上打开并按系统提示安装。
+1. **首次安装**：从上方的「查看最新发行版」或轻账官网获取正式安装包（arm64-v8a，支持 16 KB 页对齐），在 Android 手机上打开并按系统提示安装。
 2. **已有正式版**：进入应用的「设置 → 检查更新」，按提示下载并安装。1.3.23 如因仓库更名遇到检查失败，可手动覆盖安装新版。
 3. **换机、重装或跨签名版本升级前**：先在应用中导出并验证备份，避免丢失账本和照片。
 
-你也可以通过 [轻账下载官网](https://a1070503737-dev.github.io/QingZhang/) 获取最新 APK。正式版本统一通过 [GitHub Releases](https://github.com/a1070503737-dev/QingZhang/releases) 分发。仓库 `main` 分支不再存放旧版 APK；**不要使用历史文档中的旧 `dist/*.apk` 链接下载安装**。部分历史构建使用不同的签名，无法保证跨版本直接覆盖安装。
+你也可以通过 [轻账下载官网](https://a1070503737-dev.github.io/QingZhang/) 获取最新 APK。正式版本统一通过 [GitHub Releases](https://github.com/a1070503737-dev/QingZhang/releases) 分发（由 `.github/workflows/release.yml` 自动构建、16 KB 对齐、验签并发布）。仓库 `main` 分支不存放打包产物。部分历史构建使用不同的签名，无法保证跨版本直接覆盖安装。
 
 > 当前公开 Release 的下载与更新**无需个人 GitHub Token**。如下载或升级失败，请优先检查网络、版本及签名是否匹配。
 
@@ -34,14 +34,14 @@
 
 - **本地优先**：账单、数据库和凭证照片保存在应用私有存储中；记账本身不要求登录。
 - **备份可选**：可以手动导出 ZIP；Google Drive 备份需要用户主动授权，自动备份需另行启用。
-- **删除应用会删除本地数据**：应用关闭 Android 系统自动备份（`allowBackup=false`）。请在卸载或换机前确认备份可读取。
+- **删除应用会删除本地数据**：应用关闭 Android 系统自动备份（`allowBackup=false`），并通过 `backup_rules.xml` 与 `data_extraction_rules.xml` 显式排除云端备份与设备迁移。请在卸载或换机前确认备份可读取。
 - **恢复会替换当前账本数据**：恢复之前应另外留存一份当前数据的备份。
 
 Google Drive 接入与发行配置参见 [备份配置说明](docs/GOOGLE-DRIVE-BACKUP.md)。
 
 ## 🛠️ 开发与构建
 
-**技术栈：** Kotlin、Jetpack Compose、Material 3、Hilt、Room、DataStore、WorkManager、CameraX、Coil。项目使用 Gradle，`compileSdk / targetSdk = 37`，最低支持 API 26。
+**技术栈：** Kotlin、Jetpack Compose、Material 3、Hilt、Room、DataStore、WorkManager、CameraX、Coil、ML Kit 中文 OCR、sherpa-onnx。项目使用 Gradle，`compileSdk / targetSdk = 37`，最低支持 API 26。
 
 使用 Android Studio 打开仓库根目录并完成 Gradle 同步，然后选择真机或模拟器运行。Windows 可在项目根目录执行：
 

@@ -75,7 +75,60 @@ class AppUpdateTest {
         assertFalse(UpdateUrlPolicy.allowed("https://api.github.com.evil.example/repos/${UpdateSource.REPOSITORY}/releases"))
         assertFalse(UpdateUrlPolicy.allowed("https://api.github.com/repos/other/repository/releases"))
         assertFalse(UpdateUrlPolicy.allowed("https://api.github.com/repos/${UpdateSource.REPOSITORY}/../../other/repository/releases"))
+        assertFalse(UpdateUrlPolicy.allowed("https://api.github.com/repos/${UpdateSource.REPOSITORY}/%2e%2e/%2e%2e/other/repository/releases"))
+        assertFalse(UpdateUrlPolicy.allowed("https://github.com/${UpdateSource.REPOSITORY}/releases/%2E%2E/%2E%2E/other/repo/releases/download/v1/a.apk"))
+        assertFalse(UpdateUrlPolicy.allowed("https://github.com/${UpdateSource.REPOSITORY}/releases%2f..%2f..%2fother"))
+        assertFalse(UpdateUrlPolicy.allowed("https://github.com/${UpdateSource.REPOSITORY}/releases/..%5c..%5cother"))
+        assertFalse(UpdateUrlPolicy.allowed("https://github.com/${UpdateSource.REPOSITORY}/releases/..\\..\\other"))
         assertFalse(UpdateUrlPolicy.allowed("https://user:password@api.github.com/repos/${UpdateSource.REPOSITORY}/releases"))
+    }
+
+    @Test fun updateCheckPrefersPublicFeedAndFallsBackToTokenApiOnFailure() = kotlinx.coroutines.test.runTest {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val repo = AppUpdateRepository(context, GitHubTokenStore(context))
+        val current = AppVersion(1, 3, 47)
+        val publicRelease = AppRelease(AppVersion(1, 3, 48), "public", 0, 1000, "a".repeat(64), versionCode = 63)
+        val apiRelease = AppRelease(AppVersion(1, 3, 48), "private", 99, 1000, "b".repeat(64))
+
+        var tokenRead = false
+        val direct = repo.checkRelease(
+            publicLatest = { publicRelease },
+            tokenProvider = { tokenRead = true; "should_not_be_read" },
+            fallbackLatest = { error("must not call fallback when public succeeds") },
+            currentVersion = current,
+            currentVersionCode = 62,
+            ensureActive = {},
+        )
+        assertEquals(publicRelease, direct)
+        assertFalse(tokenRead)
+
+        // Public feed fails without configured token -> rethrows public error without fallback.
+        var fallbackCalled = false
+        assertThrows(IOException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                repo.checkRelease(
+                    publicLatest = { throw IOException("public 404") },
+                    tokenProvider = { "" },
+                    fallbackLatest = { fallbackCalled = true; apiRelease },
+                    currentVersion = current,
+                    currentVersionCode = 62,
+                    ensureActive = {},
+                )
+            }
+        }
+        assertFalse(fallbackCalled)
+
+        // Public feed fails with configured token -> falls back to authenticated REST API.
+        val recovered = repo.checkRelease(
+            publicLatest = { throw IOException("public 404") },
+            tokenProvider = { "github_pat_unit_test_token_value" },
+            fallbackLatest = { fallbackCalled = true; apiRelease },
+            currentVersion = current,
+            currentVersionCode = 62,
+            ensureActive = {},
+        )
+        assertTrue(fallbackCalled)
+        assertEquals(apiRelease, recovered)
     }
 
     @Test fun packageVersionAndSignerMustAllPermitAnUpdate() {

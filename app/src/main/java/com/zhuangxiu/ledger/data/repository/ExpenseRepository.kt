@@ -115,8 +115,12 @@ class ExpenseRepository @Inject constructor(
 
     /** 删除账单，同时删除它的付款记录（级联）和凭证图片文件 */
     suspend fun delete(id: Long) {
-        val files = dao.getById(id)?.attachments?.map { it.fileName }.orEmpty()
-        dao.deleteExpense(id)
+        val files = db.withTransaction {
+            val attachments = dao.getById(id)?.attachments?.map { it.fileName }.orEmpty()
+            dao.deleteExpense(id)
+            attachments
+        }
+        // 事务成功后再删文件，避免数据库回滚后图片丢失
         files.forEach(imageStore::delete)
     }
 
@@ -147,9 +151,12 @@ class ExpenseRepository @Inject constructor(
 
     /** 删除一张凭证（数据库记录 + 图片文件） */
     suspend fun deleteAttachment(attachmentId: Long) {
-        val attachment = dao.getAttachment(attachmentId) ?: return
-        dao.deleteAttachment(attachmentId)
-        imageStore.delete(attachment.fileName)
+        val fileName = db.withTransaction {
+            val attachment = dao.getAttachment(attachmentId) ?: return@withTransaction null
+            dao.deleteAttachment(attachmentId)
+            attachment.fileName
+        } ?: return
+        imageStore.delete(fileName)
     }
 
     /** 付款记录变化后，按最新的已付金额更新账单状态 */

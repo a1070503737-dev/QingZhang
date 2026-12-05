@@ -29,10 +29,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.zhuangxiu.ledger.data.db.BookKind
 import com.zhuangxiu.ledger.data.db.BudgetEntity
 import com.zhuangxiu.ledger.data.db.CategoryKind
 import com.zhuangxiu.ledger.data.repository.BudgetRepository
 import com.zhuangxiu.ledger.data.repository.CategoryRepository
+import com.zhuangxiu.ledger.data.repository.DailyRepository
 import com.zhuangxiu.ledger.data.repository.ExpenseRepository
 import com.zhuangxiu.ledger.domain.BudgetCalculator
 import com.zhuangxiu.ledger.domain.BudgetItem
@@ -64,6 +66,7 @@ class BudgetViewModel @Inject constructor(
     expenseRepository: ExpenseRepository,
     private val budgetRepository: BudgetRepository,
     categoryRepository: CategoryRepository,
+    dailyRepository: DailyRepository,
     private val reminderChecker: ReminderChecker,
 ) : ViewModel() {
 
@@ -71,8 +74,10 @@ class BudgetViewModel @Inject constructor(
         expenseRepository.observeAll(),
         budgetRepository.observeAll(),
         categoryRepository.observeAll(),
-    ) { allExpenses, budgets, categories ->
-        val expenses = allExpenses.filter { it.expense.bookId == 2L }
+        dailyRepository.books,
+    ) { allExpenses, budgets, categories, books ->
+        val activeRenovationIds = books.filter { !it.archived && it.kind == BookKind.RENOVATION }.map { it.id }.toSet()
+        val expenses = allExpenses.filter { it.expense.bookId in activeRenovationIds }
         val budgetMap = budgets.associate { it.categoryId to it.amountCents }
         val spent = BudgetCalculator.spentByCategory(expenses)
         fun item(id: Long, name: String, spentCents: Long) =

@@ -5,6 +5,10 @@ import androidx.work.Configuration
 import com.zhuangxiu.ledger.notification.Notifier
 import com.zhuangxiu.ledger.notification.ReminderWorker
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** 应用入口：初始化 Hilt、通知渠道和每日提醒任务 */
@@ -18,9 +22,14 @@ class LedgerApp : Application(), Configuration.Provider {
     @Inject
     lateinit var notifier: Notifier
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         notifier.ensureChannels()
-        ReminderWorker.schedule(this)
+        val appContext = applicationContext
+        appScope.launch {
+            runCatching { ReminderWorker.schedule(appContext) }
+        }
     }
 }

@@ -43,13 +43,18 @@ android {
         applicationId = "com.zhuangxiu.ledger"
         minSdk = 26
         targetSdk = 37
-        versionCode = 62
-        versionName = "1.3.47"
+        versionCode = 63
+        versionName = "1.3.48"
         buildConfigField("String", "BUNDLED_GITHUB_TOKEN", "\"\"")
         val feedbackSubmitUrl = if (feedbackFormUrl.isEmpty()) "" else feedbackFormUrl.removeSuffix("viewform") + "formResponse"
         buildConfigField("String", "FEEDBACK_SUBMIT_URL", "\"$feedbackSubmitUrl\"")
         buildConfigField("String", "FEEDBACK_CONTENT_ENTRY", "\"$feedbackContentEntry\"")
         buildConfigField("String", "FEEDBACK_CONTACT_ENTRY", "\"$feedbackContactEntry\"")
+    }
+
+    androidResources {
+        // 仅保留中文资源，裁剪依赖库自带的其余语言包
+        localeFilters += listOf("zh", "zh-rCN")
     }
 
     buildTypes {
@@ -60,6 +65,10 @@ android {
         release {
             // The field is deliberately embedded in this APK and is extractable by its recipients.
             buildConfigField("String", "BUNDLED_GITHUB_TOKEN", "\"$bundledUpdateToken\"")
+            // 仅打包 arm64-v8a，配合 16 KB 页对齐显著减小正式包体积
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             // 发布包开启混淆和资源压缩，减小 APK 体积
             isMinifyEnabled = true
             isShrinkResources = true
@@ -81,8 +90,8 @@ android {
     }
 
     packaging {
-        // Keep the universal APK within the updater's download limit.
-        jniLibs.useLegacyPackaging = true
+        // 16 KB 页对齐要求未压缩 .so 直接从 APK 映射加载
+        jniLibs.useLegacyPackaging = false
     }
 
     testOptions {
@@ -140,7 +149,6 @@ dependencies {
     implementation(libs.google.auth)
     implementation(libs.coroutines.play.services)
     implementation(libs.mlkit.text.chinese)
-    implementation(libs.tesseract)
 
     // CameraX 拍照 / Coil 图片加载
     implementation(libs.camerax.core)

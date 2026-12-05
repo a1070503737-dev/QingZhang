@@ -95,7 +95,7 @@ internal fun ReceiptImageAction(
                     prominent = false,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("从文件选图") }
-                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA)) {
+                if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
                     LedgerButton(
                         onClick = {
                             sources = false

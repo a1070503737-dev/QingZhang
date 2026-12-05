@@ -6,7 +6,9 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.zhuangxiu.ledger.data.db.AppDatabase
+import com.zhuangxiu.ledger.data.repository.DatabaseSafety
 import com.zhuangxiu.ledger.data.repository.ImageStore
 import dagger.Module
 import dagger.Provides
@@ -23,13 +25,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideDatabase(@ApplicationContext context: Context): AppDatabase {
-        com.zhuangxiu.ledger.data.repository.DatabaseSafety.prepare(context)
-        return Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DB_NAME)
+    fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
+        Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DB_NAME)
+            .openHelperFactory(DatabaseSafety.wrapFactory(context, FrameworkSQLiteOpenHelperFactory()))
             .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .addCallback(AppDatabase.SEED_CALLBACK) // 首次建库时写入默认分类
             .build()
-    }
 
     @Provides
     @Singleton

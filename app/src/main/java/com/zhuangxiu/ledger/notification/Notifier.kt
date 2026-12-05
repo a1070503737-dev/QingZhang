@@ -45,17 +45,15 @@ class Notifier @Inject constructor(@param:ApplicationContext private val context
     }
 
     /** 待付款到期提醒；每笔账单一条通知，点击进入账单详情 */
-    fun notifyPaymentDue(expenseId: Long, title: String, text: String) {
+    fun notifyPaymentDue(expenseId: Long, title: String, text: String): Boolean =
         show(CHANNEL_PAYMENT, ID_PAYMENT_BASE + (expenseId % 100_000).toInt(), title, text, expenseId)
-    }
 
-    /** 预算预警；每项预算一条通知 */
-    fun notifyBudget(categoryId: Long, title: String, text: String) {
+    /** 预算预警；每项预算一条通知，返回是否实际发出 */
+    fun notifyBudget(categoryId: Long, title: String, text: String): Boolean =
         show(CHANNEL_BUDGET, ID_BUDGET_BASE + (categoryId % 100_000).toInt(), title, text, null)
-    }
 
-    private fun show(channel: String, notificationId: Int, title: String, text: String, expenseId: Long?) {
-        if (!canNotify()) return
+    private fun show(channel: String, notificationId: Int, title: String, text: String, expenseId: Long?): Boolean {
+        if (!canNotify()) return false
         ensureChannels()
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -75,10 +73,12 @@ class Notifier @Inject constructor(@param:ApplicationContext private val context
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
-        } catch (e: SecurityException) {
+            true
+        } catch (_: SecurityException) {
             // 用户刚好撤销了通知权限，忽略即可
+            false
         }
     }
 

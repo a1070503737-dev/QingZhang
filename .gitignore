@@ -26,5 +26,6 @@ ledger-update-token*.txt
 /update-access/
 __pycache__/
 
-# 例外：放在 dist/ 下供直接下载安装的 APK
-!dist/*.apk
+# 本地打包与发布临时输出目录（不要提交到 Git）
+dist/
+publish/

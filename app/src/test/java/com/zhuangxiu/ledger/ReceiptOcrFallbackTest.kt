@@ -14,13 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiptOcrFallbackTest {
-    @Test fun primaryStartupFailureCanStillProduceAWeChatDraft() = runTest {
-        val text = recognizeReceiptText(
-            primary = { throw IllegalStateException("recognizer unavailable") },
-            fallback = {
-                "微信支付\n-¥25.68\n支付成功\n商品说明 午餐\n付款时间 2026-11-24 18:35:07\n付款方式 零钱"
-            },
-        )
+    @Test fun singleEngineOcrProducesWeChatDraft() = runTest {
+        val text = recognizeReceiptText {
+            "  微信支付\n-¥25.68\n支付成功\n商品说明 午餐\n付款时间 2026-11-24 18:35:07\n付款方式 零钱  "
+        }
         val draft = requireNotNull(ReceiptDraftParser.parse(text, LocalDate.of(2026, 11, 26)))
         assertEquals("25.68", draft.amount)
         assertEquals("2026-11-24", draft.date)
@@ -28,35 +25,29 @@ class ReceiptOcrFallbackTest {
         assertEquals(PayMethod.WECHAT, draft.payMethod)
     }
 
-    @Test fun emptyAndUnlinkedPrimaryRecognizersUseTheOfflineFallback() = runTest {
-        assertEquals("备用文字", recognizeReceiptText({ "  " }, { "备用文字" }))
-        assertEquals("备用文字", recognizeReceiptText({ throw UnsatisfiedLinkError() }, { "备用文字" }))
+    @Test fun blankOcrOutputReturnsEmptyString() = runTest {
+        assertEquals("", recognizeReceiptText { "   \n  " })
     }
 
-    @Test fun successfulPrimaryRecognitionSkipsFallback() = runTest {
-        val text = recognizeReceiptText({ "识别结果" }) { error("fallback should not run") }
-        assertEquals("识别结果", text)
-    }
-
-    @Test fun cancelledRecognitionDoesNotStartFallback() = runTest {
-        var called = false
+    @Test fun cancelledRecognitionPropagatesCancellation() = runTest {
         val result = runCatching {
-            recognizeReceiptText({ throw CancellationException() }, { called = true; "" })
+            recognizeReceiptText { throw CancellationException() }
         }
         assertTrue(result.exceptionOrNull() is CancellationException)
-        assertFalse(called)
     }
 
-    @Test fun failureShowsBothStagesWithoutExposingInputPaths() = runTest {
-        val result = runCatching {
-            recognizeReceiptText(
-                { throw IllegalStateException("image unavailable") },
-                { throw IOException("/private/receipt.png") },
-            )
+    @Test fun failuresWrapErrorTypeWithoutExposingInputPaths() = runTest {
+        val ioResult = runCatching {
+            recognizeReceiptText { throw IOException("/private/receipt.png") }
         }
-        val failure = result.exceptionOrNull() as ReceiptImageException
-        assertTrue(failure.message.orEmpty().contains("主识别 IllegalStateException"))
-        assertTrue(failure.message.orEmpty().contains("备用识别 IOException"))
-        assertFalse(failure.message.orEmpty().contains("receipt.png"))
+        val ioFailure = ioResult.exceptionOrNull() as ReceiptImageException
+        assertTrue(ioFailure.message.orEmpty().contains("IOException"))
+        assertFalse(ioFailure.message.orEmpty().contains("receipt.png"))
+
+        val linkResult = runCatching {
+            recognizeReceiptText { throw UnsatisfiedLinkError("missing lib") }
+        }
+        val linkFailure = linkResult.exceptionOrNull() as ReceiptImageException
+        assertTrue(linkFailure.message.orEmpty().contains("UnsatisfiedLinkError"))
     }
 }

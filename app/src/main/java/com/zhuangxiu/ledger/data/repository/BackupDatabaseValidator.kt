@@ -4,12 +4,12 @@ import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.io.IOException
 
-/** 恢复前读取完整性和 Room 身份，避免仅凭 SQLite 文件头覆盖现有账本。 */
+/** 恢复前与快照后读取完整性和 Room 身份，避免损坏或结构不匹配的数据库覆盖现有账本。 */
 internal object BackupDatabaseValidator {
     fun validate(file: File, expectedVersion: Int, expectedIdentity: String) {
         try {
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { backup ->
-                backup.rawQuery("PRAGMA quick_check(1)", null).use {
+                backup.rawQuery("PRAGMA integrity_check(1)", null).use {
                     if (!it.moveToFirst() || it.getString(0) != "ok") throw IOException("备份数据库已损坏")
                 }
                 if (backup.version != expectedVersion) throw IOException("备份版本与当前应用不兼容")
