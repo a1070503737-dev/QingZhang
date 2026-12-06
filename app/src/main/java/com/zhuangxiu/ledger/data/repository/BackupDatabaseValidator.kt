@@ -21,6 +21,9 @@ internal object BackupDatabaseValidator {
                 backup.rawQuery("PRAGMA foreign_key_check", null).use {
                     if (it.moveToFirst()) throw IOException("备份中有不完整的账单关联数据")
                 }
+                backup.rawQuery("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view') LIMIT 1", null).use {
+                    if (it.moveToFirst()) throw IOException("备份数据库包含不受支持的结构")
+                }
             }
         } catch (error: IOException) {
             throw error

@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -66,7 +65,6 @@ fun GalleryScreen(
                         modifier = Modifier
                             .aspectRatio(1f)
                             .ledgerContainer(RoundedCornerShape(16.dp), SurfaceTone.Flat)
-                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onViewImage(image.index) },
                     )
                 }

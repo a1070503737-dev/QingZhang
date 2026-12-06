@@ -1,10 +1,13 @@
 package com.zhuangxiu.ledger.drive
 
+import com.zhuangxiu.ledger.data.repository.BackupZip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -15,6 +18,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.Locale
 
 internal data class DriveAccount(val id: String, val email: String)
 
@@ -54,9 +58,12 @@ internal class GoogleDriveFiles(
         val query = "$BACKUPS_QUERY and 'me' in owners and createdTime < '${uploaded.createdAt}'"
         val fields = encode("nextPageToken,files(id,createdTime)")
         val olderIds = linkedSetOf<String>()
+        val seenTokens = HashSet<String>()
         var pageToken = ""
+        var pages = 0
         do {
             currentCoroutineContext().ensureActive()
+            if (++pages > MAX_LIST_PAGES) throw IOException("Google Drive 备份页数过多")
             val cursor = if (pageToken.isEmpty()) "" else "&pageToken=${encode(pageToken)}"
             val page = request("$API/files?q=${encode(query)}&pageSize=100&fields=$fields$cursor", token) {
                 responseJson()
@@ -65,14 +72,16 @@ internal class GoogleDriveFiles(
             for (index in 0 until files.length()) {
                 val file = files.getJSONObject(index)
                 val id = file.getString("id")
+                requireValidFileId(id)
                 if (id != uploaded.id && Instant.parse(file.getString("createdTime")) < uploaded.createdAt) {
                     olderIds.add(id)
                 }
             }
-            pageToken = page.optString("nextPageToken")
-        } while (pageToken.isNotEmpty())
+            pageToken = if (page.isNull("nextPageToken")) "" else page.optString("nextPageToken")
+        } while (pageToken.isNotEmpty() && seenTokens.add(pageToken))
         if (olderIds.isEmpty()) return@withContext
 
+        requireValidFileId(uploaded.id)
         val latestFields = encode("$FILE_FIELDS,trashed,ownedByMe,mimeType,appProperties")
         request("$API/files/${encode(uploaded.id)}?fields=$latestFields", token) {
             val file = responseJson()
@@ -128,6 +137,8 @@ internal class GoogleDriveFiles(
     }
 
     suspend fun download(token: String, snapshot: DriveSnapshot, target: File) = withContext(Dispatchers.IO) {
+        requireValidFileId(snapshot.id)
+        if (snapshot.size !in 1..MAX_DOWNLOAD_BYTES) throw IOException("Google Drive 备份文件过大")
         if (snapshot.size > target.parentFile!!.usableSpace) throw IOException("手机空间不足，无法下载备份")
         request("$API/files/${encode(snapshot.id)}?alt=media", token) {
             requireSuccess()
@@ -163,11 +174,8 @@ internal class GoogleDriveFiles(
         val code = responseCode
         if (code in 200..299) return
         val reason = runCatching {
-            val error = errorStream?.bufferedReader()?.use { reader ->
-                val chars = CharArray(4096)
-                val count = reader.read(chars)
-                if (count < 0) null else JSONObject(String(chars, 0, count)).optJSONObject("error")
-            }
+            val text = errorStream?.readBoundedUtf8(MAX_ERROR_BYTES) ?: return@runCatching null
+            val error = JSONObject(text).optJSONObject("error")
             error?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
         }.getOrNull()
         throw DriveHttpError(code, reason)
@@ -175,14 +183,33 @@ internal class GoogleDriveFiles(
 
     private fun HttpURLConnection.responseJson(): JSONObject {
         requireSuccess()
-        return inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+        val text = inputStream.readBoundedUtf8(MAX_JSON_BYTES)
+        return try {
+            JSONObject(text)
+        } catch (error: JSONException) {
+            throw IOException("Google Drive 返回格式异常", error)
+        }
     }
 
     private fun snapshot(json: JSONObject): DriveSnapshot {
+        val id = json.getString("id")
+        requireValidFileId(id)
         val size = json.getString("size").toLong()
-        val checksum = json.getString("md5Checksum").lowercase()
-        if (size <= 0 || !CHECKSUM.matches(checksum)) throw IOException("Google Drive 备份元数据无效")
-        return DriveSnapshot(json.getString("id"), json.getString("name"), Instant.parse(json.getString("createdTime")), size, checksum)
+        val checksum = json.getString("md5Checksum").lowercase(Locale.ROOT)
+        if (size !in 1..MAX_DOWNLOAD_BYTES || !CHECKSUM.matches(checksum)) throw IOException("Google Drive 备份元数据无效")
+        return DriveSnapshot(id, json.getString("name"), Instant.parse(json.getString("createdTime")), size, checksum)
+    }
+
+    private fun InputStream.readBoundedUtf8(limit: Int): String = use { input ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count == -1) break
+            if (output.size() + count > limit) throw IOException("Google Drive 返回内容过大")
+            output.write(buffer, 0, count)
+        }
+        output.toString(Charsets.UTF_8.name())
     }
 
     private suspend fun InputStream.copyChecked(output: OutputStream, expected: Long, digest: MessageDigest? = null) {
@@ -212,10 +239,14 @@ internal class GoogleDriveFiles(
         }
     }
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     internal companion object {
         const val LIST_LIMIT = 30
+        private const val MAX_LIST_PAGES = 50
+        private const val MAX_JSON_BYTES = 2 * 1024 * 1024
+        private const val MAX_ERROR_BYTES = 16 * 1024
+        private const val MAX_DOWNLOAD_BYTES = BackupZip.MAX_TOTAL_UNCOMPRESSED_BYTES
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
         private const val FILE_FIELDS = "id,name,createdTime,size,md5Checksum"
@@ -223,6 +254,11 @@ internal class GoogleDriveFiles(
         private const val ZIP_MIME = "application/zip"
         private const val BACKUPS_QUERY = "trashed = false and mimeType = '$ZIP_MIME' and appProperties has { key='$MARKER' and value='1' }"
         private val CHECKSUM = Regex("[a-f0-9]{32}")
+        private val FILE_ID = Regex("[A-Za-z0-9_-]{1,256}")
+
+        private fun requireValidFileId(id: String) {
+            if (!FILE_ID.matches(id)) throw IOException("Google Drive 文件标识无效")
+        }
 
         private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 

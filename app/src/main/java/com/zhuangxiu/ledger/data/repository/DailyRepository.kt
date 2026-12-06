@@ -11,14 +11,12 @@ import javax.inject.Singleton
 class DailyRepository @Inject constructor(private val db: AppDatabase) {
     private val dao get() = db.dailyDao()
     val books = dao.observeBooks()
-    fun observeRange(book: Long, from: Long, until: Long) = dao.observeRange(book, from, until)
     fun observeActual(book: Long, from: Long, until: Long) =
         combine(dao.observeActual(book, from, until), dao.observeProjectPayments(book, from, until)) { entries, payments ->
             entries + payments.map(ProjectPayment::actualEntry)
         }
     suspend fun get(id: String) = dao.get(id)
     suspend fun book(id: Long) = dao.book(id)
-    suspend fun categories() = dao.dailyCategories()
     suspend fun categoriesForBook(bookId: Long) = dao.usedCategories(bookId)
 
     private fun validateEntry(entry: DailyEntryEntity) {
@@ -50,7 +48,9 @@ class DailyRepository @Inject constructor(private val db: AppDatabase) {
         require(book.kind == BookKind.DAILY && !book.archived && entries.all { it.bookId == book.id }) {
             "请选择可记账的日常账本"
         }
-        val previous = dao.reviewedBatch(entries.first().id.substringBeforeLast(':') + ":")
+        val prefix = entries.first().id.substringBeforeLast(':') + ":"
+        require(prefix.length > 1 && entries.all { it.id.startsWith(prefix) }) { "记账批次标识无效" }
+        val previous = dao.reviewedBatch(prefix, prefix.dropLast(1) + ';')
         if (previous.isNotEmpty()) {
             require(previous.toSet() == entries.toSet()) { "此记账请求已使用。请重新创建草稿。" }
             return@withTransaction true
@@ -72,7 +72,10 @@ class DailyRepository @Inject constructor(private val db: AppDatabase) {
         entries.forEach { check(dao.insert(it) != -1L) }
         true
     }
-    suspend fun delete(id: String) { dao.delete(id) }
+
+    suspend fun delete(id: String) {
+        deleteFromActiveBook(id)
+    }
 
     suspend fun deleteFromActiveBook(id: String): DailyEntryEntity? = db.withTransaction {
         val entry = dao.get(id) ?: return@withTransaction null
@@ -100,11 +103,6 @@ class DailyRepository @Inject constructor(private val db: AppDatabase) {
         dao.updateBook(current.copy(name = name, archived = book.archived,
             trackPayments = current.kind == BookKind.RENOVATION && book.trackPayments,
             trackPhotos = current.kind == BookKind.RENOVATION && book.trackPhotos))
-    }
-    suspend fun renameBook(id: Long, name: String) = db.withTransaction {
-        val trimmed = validName(name)
-        require(dao.books().none { it.id != id && it.name == trimmed }) { "账本名称已存在" }
-        dao.updateBook(requireNotNull(dao.book(id)).copy(name = trimmed))
     }
     private fun validName(name: String): String = name.trim().also {
         require(it.isNotEmpty() && it.length <= 20) { "账本名称需要 1–20 个字" }

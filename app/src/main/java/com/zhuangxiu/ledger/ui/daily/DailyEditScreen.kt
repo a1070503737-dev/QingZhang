@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ import com.zhuangxiu.ledger.ui.components.ledgerContainer
 import com.zhuangxiu.ledger.ui.theme.LedgerTheme
 import com.zhuangxiu.ledger.ui.voice.ReceiptImageAction
 import java.time.LocalDate
+import java.util.Locale
 
 @Composable
 fun DailyEditScreen(
@@ -128,6 +130,7 @@ fun DailyEditContent(
 ) {
     var noteFocused by remember { mutableStateOf(false) }
     var datePicker by rememberSaveable { mutableStateOf(false) }
+    var timePicker by rememberSaveable { mutableStateOf(false) }
     var deleteDialog by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -207,7 +210,7 @@ fun DailyEditContent(
         },
         actions = {
             if (editing && !state.missing) {
-                LedgerIconButton(onClick = { deleteDialog = true }, enabled = !state.busy) {
+                LedgerIconButton(onClick = { deleteDialog = true }, enabled = !state.busy && !state.loading) {
                     Icon(Icons.Outlined.DeleteOutline, "删除账目")
                 }
             }
@@ -373,23 +376,14 @@ fun DailyEditContent(
                         Text(LocalDate.ofEpochDay(state.day).toString())
                     }
                     LedgerButton(
-                        onClick = {
-                            val initial = state.minute.coerceAtLeast(0)
-                            TimePickerDialog(
-                                context,
-                                { _, hour, minute -> onChange { it.copy(minute = hour * 60 + minute) } },
-                                initial / 60,
-                                initial % 60,
-                                true,
-                            ).show()
-                        },
+                        onClick = { timePicker = true },
                         enabled = !state.busy,
                         prominent = false,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Icon(Icons.Outlined.Schedule, "记账时间", Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (state.minute < 0) "时间未指定" else "%02d:%02d".format(state.minute / 60, state.minute % 60))
+                        Text(if (state.minute < 0) "时间未指定" else "%02d:%02d".format(Locale.ROOT, state.minute / 60, state.minute % 60))
                     }
                     if (!editing && receiptBook != null) {
                         ReceiptImageAction(
@@ -444,6 +438,25 @@ fun DailyEditContent(
             },
             onDismiss = { deleteDialog = false },
         )
+    }
+    if (timePicker) {
+        val initial = state.minute.coerceAtLeast(0)
+        DisposableEffect(Unit) {
+            val dialog = TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    timePicker = false
+                    onChange { it.copy(minute = hour * 60 + minute) }
+                },
+                initial / 60,
+                initial % 60,
+                true,
+            ).apply {
+                setOnDismissListener { timePicker = false }
+                show()
+            }
+            onDispose { dialog.dismiss() }
+        }
     }
 }
 

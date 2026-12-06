@@ -10,9 +10,10 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
-import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,7 +40,9 @@ class ReminderWorker(
             checker.checkDuePayments()
             checker.checkBudgets()
             Result.success()
-        } catch (e: Exception) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             Result.retry()
         }
     }
@@ -49,11 +52,12 @@ class ReminderWorker(
 
         /** 注册每日任务（已注册则保持不变）。首次运行安排在下一个早上 9 点。 */
         fun schedule(context: Context) {
-            val now = LocalDateTime.now()
-            var next = now.toLocalDate().atTime(LocalTime.of(9, 0))
+            val now = ZonedDateTime.now()
+            var next = now.toLocalDate().atTime(LocalTime.of(9, 0)).atZone(now.zone)
             if (!next.isAfter(now)) next = next.plusDays(1)
+            val delayMinutes = Duration.between(now, next).toMinutes().coerceAtLeast(1L)
             val request = PeriodicWorkRequestBuilder<ReminderWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(Duration.between(now, next).toMinutes(), TimeUnit.MINUTES)
+                .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)

@@ -80,7 +80,9 @@ class AppUpdateRepository @Inject constructor(
         return info.sourceDir?.let(::File)
     }
 
-    suspend fun accessConfigured(): Boolean = withContext(Dispatchers.IO) { token().isNotBlank() }
+    suspend fun accessConfigured(): Boolean = withContext(Dispatchers.IO) {
+        UpdateCredentials.bundled || tokens.hasStoredToken()
+    }
 
     suspend fun configureAccess(value: String): AppRelease? = withContext(Dispatchers.IO) {
         val token = value.trim()

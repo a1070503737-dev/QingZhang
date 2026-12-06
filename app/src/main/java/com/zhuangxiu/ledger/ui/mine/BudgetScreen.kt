@@ -48,6 +48,7 @@ import com.zhuangxiu.ledger.ui.components.budgetLevelColor
 import com.zhuangxiu.ledger.ui.theme.LedgerTheme
 import com.zhuangxiu.ledger.util.Money
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -91,8 +92,13 @@ class BudgetViewModel @Inject constructor(
 
     fun setBudget(categoryId: Long, cents: Long) {
         viewModelScope.launch {
-            budgetRepository.setBudget(categoryId, cents)
-            runCatching { reminderChecker.checkBudgets() }
+            try {
+                budgetRepository.setBudget(categoryId, cents)
+                runCatching { reminderChecker.checkBudgets() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 }

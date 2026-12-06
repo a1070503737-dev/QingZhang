@@ -28,6 +28,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -121,8 +122,16 @@ internal fun VoiceReviewSheet(state: VoiceEntryState, model: VoiceEntryViewModel
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                     state.drafts.forEachIndexed { index, draft ->
-                        ReviewEntry(index + 1, draft, enabled = !state.busy,
-                            onChange = { change -> model.edit(index, change) }, onRemove = { model.remove(index) })
+                        val id = state.draftIds.getOrElse(index) { index.toLong() }
+                        key(id) {
+                            ReviewEntry(
+                                number = index + 1,
+                                draft = draft,
+                                enabled = !state.busy,
+                                onChange = { change -> model.edit(index, change) },
+                                onRemove = { model.remove(index) },
+                            )
+                        }
                     }
                     if (state.drafts.isNotEmpty()) {
                         LedgerButton(
@@ -170,7 +179,7 @@ private fun ReviewEntry(
             if (draft.kind == null) Text("请选择收入或支出", style = MaterialTheme.typography.labelSmall)
             OutlinedTextField(
                 value = draft.amount,
-                onValueChange = { amount -> onChange { it.copy(amount = amount) } },
+                onValueChange = { amount -> if (amount.length <= 32) onChange { it.copy(amount = amount) } },
                 label = { Text("金额（元）") },
                 isError = !validAmount(draft.amount),
                 supportingText = if (draft.amount.isBlank()) {
@@ -199,7 +208,7 @@ private fun ReviewEntry(
                 onChange { it.copy(payMethod = method) }
             }
             OutlinedTextField(
-                value = draft.date, onValueChange = { date -> onChange { it.copy(date = date) } },
+                value = draft.date, onValueChange = { date -> if (date.length <= 32) onChange { it.copy(date = date) } },
                 label = { Text("日期（年-月-日）") }, singleLine = true,
                 isError = parseEntryDate(draft.date) == null, enabled = enabled, modifier = Modifier.fillMaxWidth(),
             )

@@ -142,12 +142,18 @@ internal class BackupViewModel @Inject constructor(
     }
 
     fun onShareHandled() = _uiState.update { it.copy(shareFile = null) }
+    fun onShareFailed(message: String) = _uiState.update { it.copy(message = message) }
     fun clearMessage() = _uiState.update { it.copy(message = null) }
 
     private fun runDrive(block: suspend () -> Unit) = runBusy(::driveIssue, block)
 
     private fun runBusy(
-        failureMessage: (Exception) -> String = { "操作失败：${it.message ?: "未知错误"}" },
+        failureMessage: (Exception) -> String = { e ->
+            when (e) {
+                is IllegalArgumentException, is java.io.IOException -> e.message?.takeIf { it.isNotBlank() } ?: "操作失败，请重试"
+                else -> "操作失败，请重试"
+            }
+        },
         block: suspend () -> Unit,
     ) {
         if (_uiState.value.busy) return
@@ -199,8 +205,13 @@ internal fun BackupScreen(
 
     LaunchedEffect(state.shareFile) {
         state.shareFile?.let { file ->
-            shareBackup(context, file)
-            viewModel.onShareHandled()
+            try {
+                shareBackup(context, file)
+            } catch (e: Exception) {
+                viewModel.onShareFailed("无法打开系统分享，请重试")
+            } finally {
+                viewModel.onShareHandled()
+            }
         }
     }
 
@@ -283,8 +294,10 @@ internal fun BackupScreen(
             confirmButton = { LedgerButton(onClick = viewModel::dismissDriveFiles, prominent = false) { Text("取消") } },
         )
     }
-    state.message?.let {
-        ConfirmDialog(title = "提示", text = it, confirmLabel = "知道了", onConfirm = viewModel::clearMessage, onDismiss = viewModel::clearMessage)
+    if (!state.restored) {
+        state.message?.let {
+            ConfirmDialog(title = "提示", text = it, confirmLabel = "知道了", onConfirm = viewModel::clearMessage, onDismiss = viewModel::clearMessage)
+        }
     }
     if (state.restored) {
         AlertDialog(
@@ -293,7 +306,7 @@ internal fun BackupScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 0.dp,
             title = { Text("需要重启") },
-            text = { Text("点击“重启”重新打开数据库。若恢复中断，启动时会自动恢复原数据。") },
+            text = { Text(state.message ?: "点击“重启”重新打开数据库。若恢复中断，启动时会自动恢复原数据。") },
             confirmButton = {
                 LedgerButton(
                     onClick = { restartApp(context) },
@@ -405,9 +418,8 @@ private fun shareBackup(context: Context, file: File) {
 }
 
 private fun restartApp(context: Context) {
-    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+    context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-    }
-    context.startActivity(intent)
+    }?.let { context.startActivity(it) }
     exitProcess(0)
 }

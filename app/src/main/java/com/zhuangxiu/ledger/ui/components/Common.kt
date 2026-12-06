@@ -45,7 +45,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDatePickerState
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -261,7 +267,7 @@ fun ExpenseRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.height(4.dp))
                         StatusChip(item.expense.status)
                     }
                 }
@@ -369,6 +375,7 @@ fun AmountInputDialog(
                     Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 extra()
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
             }
         },
         confirmButton = {
@@ -388,7 +395,6 @@ fun AmountInputDialog(
             ) { Text("取消") }
         },
     )
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 }
 
 @Composable
@@ -444,17 +450,20 @@ fun TextInputDialog(
         tonalElevation = 0.dp,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.take(12) },
-                label = { Text(label) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                colors = ledgerTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(12) },
+                    label = { Text(label) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ledgerTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            }
         },
         confirmButton = {
             LedgerButton(
@@ -473,7 +482,6 @@ fun TextInputDialog(
             ) { Text("取消") }
         },
     )
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 }
 
 @Composable
@@ -605,4 +613,25 @@ fun StageBadge(name: String) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
         }
     }
+}
+
+@Composable
+fun SecureScreenEffect() {
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val alreadySecure = ((window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (!alreadySecure) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

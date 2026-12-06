@@ -14,6 +14,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
@@ -82,6 +83,17 @@ internal class DriveBackup @Inject constructor(
     }
 
     suspend fun disconnect() = operations.withLock {
+        val currentAccount = status.first().account
+        if (currentAccount != null) {
+            runCatching {
+                auth.revokeAccess(
+                    RevokeAccessRequest.builder()
+                        .setAccount(Account(currentAccount.email, "com.google"))
+                        .setScopes(listOf(Scope(DRIVE_FILE_SCOPE)))
+                        .build(),
+                ).await()
+            }
+        }
         dataStore.edit { prefs ->
             prefs.remove(ACCOUNT_ID)
             prefs.remove(ACCOUNT_EMAIL)
@@ -172,7 +184,14 @@ internal class DriveBackup @Inject constructor(
                 try { auth.clearToken(ClearTokenRequest.builder().setToken(token).build()).await() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: ApiException) { /* The foreground authorization can replace this token. */ }
-                throw DriveAuthorizationRequired()
+                val refreshed = authorize(account).token()
+                try {
+                    if (drive.account(refreshed).id != account.id) throw DriveAuthorizationRequired()
+                    return action(refreshed)
+                } catch (retryError: DriveHttpError) {
+                    if (retryError.status == 401) throw DriveAuthorizationRequired()
+                    throw retryError
+                }
             }
             throw error
         }

@@ -65,17 +65,23 @@ macOS / Linux 将 `gradlew.bat` 换成 `./gradlew`。
 ### 项目结构
 
 ```text
+.github/workflows/     # CI 构建验证、自动签名发布与 GitHub Pages 部署
 app/src/main/java/com/zhuangxiu/ledger/
-├── data/           # Room 数据库与数据仓库
-├── domain/         # 金额、预算、付款及统计逻辑
-├── drive/          # Google Drive 备份
-├── importing/      # CSV / XLSX 账单导入
-├── notification/   # 本地提醒
-├── ui/             # Compose 页面、导航和主题
-└── update/         # 正式版检查与下载
-app/src/test/       # 单元与界面相关测试
-docs/               # 历史设计、验收与发行说明
-tools/              # 更新清单生成与校验脚本
+├── data/              # Room 数据库与数据仓库
+├── di/                # Hilt 依赖注入模块
+├── domain/            # 金额、预算、付款及统计逻辑
+├── drive/             # Google Drive 云端备份
+├── feedback/          # 应用内匿名反馈客户端
+├── importing/         # CSV / XLSX 账单导入
+├── notification/      # 本地提醒与后台 Worker
+├── ui/                # Compose 页面、导航与主题
+├── update/            # 正式版更新检查与增量应用
+├── util/              # 日期与金额工具
+└── voice/             # 离线语音、OCR 与可选云端整理
+app/src/test/          # 单元与界面回归测试
+docs/                  # 当前版本的指南与发行说明
+site/                  # 轻账官网静态页面
+tools/                 # APK 打包校验、更新清单生成与脚本工具
 ```
 
 ## 使用声明与法律责任
@@ -96,13 +102,12 @@ tools/              # 更新清单生成与校验脚本
 
 ## 📚 文档与维护说明
 
+- [v1.3.48 发行说明](docs/RELEASE-1.3.48.md)
 - [Google Drive 备份配置](docs/GOOGLE-DRIVE-BACKUP.md)
 - [匿名反馈配置](docs/ANONYMOUS-FEEDBACK.md)
-- [ai 记账与内置语音模型](docs/VOICE-ENTRY.md)
-- [鲨鱼记账导入与迁移说明（历史版本资料）](docs/QINGZHANG-1.2.0.md)
-- [公开发行版更新方案（历史技术说明）](docs/UPDATE-1.0.8.md)
+- [AI 记账与内置语音模型](docs/VOICE-ENTRY.md)
 
-`docs/` 中的旧版说明、签名验证记录及下载地址仅供追溯，**不代表当前版本的安装指引**。请始终以本页和最新 GitHub Release 为准。
+请始终以本页和最新 GitHub Release 为准。
 
 ---
 

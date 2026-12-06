@@ -9,6 +9,8 @@ import com.zhuangxiu.ledger.domain.BudgetLevel
 import com.zhuangxiu.ledger.util.Dates
 import com.zhuangxiu.ledger.util.Money
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,8 +27,11 @@ class ReminderChecker @Inject constructor(
     private val notifier: Notifier,
     private val dailyRepository: com.zhuangxiu.ledger.data.repository.DailyRepository,
 ) {
+    private val budgetMutex = Mutex()
+
     /** 检查待付款到期：到期日在“提前天数”以内（含已逾期）且还有余款的账单 */
     suspend fun checkDuePayments() {
+        if (!notifier.canNotify()) return
         val settings = settingsRepository.reminderSettings.first()
         if (!settings.paymentReminderEnabled) return
         val today = Dates.today()
@@ -56,14 +61,14 @@ class ReminderChecker @Inject constructor(
      * 覆盖所有未归档的装修账本（包括新建的装修账本，不再硬编码旧账本 id=2）。
      * 同一项预算的同一档位只通知一次；无通知权限或发送失败时不标记为已通知，待授权后可正常提醒。
      */
-    suspend fun checkBudgets() {
+    suspend fun checkBudgets() = budgetMutex.withLock {
         val settings = settingsRepository.reminderSettings.first()
-        if (!settings.budgetAlertEnabled) return
+        if (!settings.budgetAlertEnabled) return@withLock
         val activeRenovationBookIds = dailyRepository.books.first()
             .filter { !it.archived && it.kind == com.zhuangxiu.ledger.data.db.BookKind.RENOVATION }
             .map { it.id }
             .toSet()
-        if (activeRenovationBookIds.isEmpty()) return
+        if (activeRenovationBookIds.isEmpty()) return@withLock
         val items = BudgetCalculator.budgetItems(
             budgets = budgetRepository.listAll(),
             categories = categoryRepository.observeAll().first(),

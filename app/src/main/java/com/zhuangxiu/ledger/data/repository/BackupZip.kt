@@ -1,6 +1,7 @@
 package com.zhuangxiu.ledger.data.repository
 
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -38,7 +39,7 @@ object BackupZip {
             dbFile.inputStream().use { it.copyTo(zip) }
             zip.closeEntry()
             receiptsDir.listFiles()
-                ?.filter { it.isFile && !it.name.startsWith(".") && isSafeFlatName(it.name) }
+                ?.filter { it.isFile && ImageStore.isValidFileName(it.name) }
                 ?.sortedBy { it.name }
                 ?.forEach { image ->
                     zip.putNextEntry(ZipEntry("$RECEIPTS_DIR/${image.name}"))
@@ -50,8 +51,8 @@ object BackupZip {
 
     /**
      * 把压缩包解压到 [destDir]。
-     * 会校验每个条目的路径，防止恶意压缩包把文件写到目标目录之外（Zip Slip），
-     * 同时限制条目数量、单文件与总解压体积以及异常压缩比，防止 Zip-Bomb。
+     * 仅允许解压主数据库文件及凭证图片，拒绝 sidecar（-wal/-journal/-shm）及任意其他条目，
+     * 同时防止路径穿越（Zip Slip）、重复条目，并限制条目数量、解压体积及压缩比（防 Zip-Bomb）。
      */
     fun unzip(input: InputStream, destDir: File) = unzip(
         input = input,
@@ -81,8 +82,9 @@ object BackupZip {
         var entryCount = 0
         var totalBytes = 0L
         val buffer = ByteArray(64 * 1024)
+        val counting = CountingInputStream(input.buffered())
 
-        ZipInputStream(input.buffered()).use { zip ->
+        ZipInputStream(counting).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 entryCount++
@@ -95,6 +97,9 @@ object BackupZip {
                 }
                 if (entryName.split('/').any { it == ".." }) {
                     throw IOException("备份文件包含非法路径：$entryName")
+                }
+                if (!isAllowedEntry(entryName, entry.isDirectory)) {
+                    throw IOException("备份文件包含不受支持的条目：$entryName")
                 }
                 val target = File(root, entryName).canonicalFile
                 if (!target.path.startsWith(rootPrefix)) {
@@ -111,6 +116,7 @@ object BackupZip {
                         throw IOException("备份文件条目过大，已拒绝解压")
                     }
                     target.parentFile?.mkdirs()
+                    val compressedStart = counting.bytesRead
                     var entryBytes = 0L
                     try {
                         target.outputStream().use { out ->
@@ -121,6 +127,17 @@ object BackupZip {
                                 totalBytes += read
                                 if (entryBytes > entryLimit || totalBytes > maxTotalBytes) {
                                     throw IOException("备份文件解压后体积超过安全上限，已拒绝解压")
+                                }
+                                if (entryBytes >= ratioCheckThresholdBytes) {
+                                    val streamCompressed = counting.bytesRead - compressedStart
+                                    val observedCompressed = maxOf(
+                                        if (entry.compressedSize > 0) entry.compressedSize else 0L,
+                                        streamCompressed,
+                                        PUSHBACK_MARGIN_BYTES,
+                                    )
+                                    if (entryBytes / observedCompressed > maxCompressionRatio) {
+                                        throw IOException("备份文件压缩率异常，已拒绝解压")
+                                    }
                                 }
                                 out.write(buffer, 0, read)
                             }
@@ -149,11 +166,43 @@ object BackupZip {
         return header.contentEquals(SQLITE_HEADER)
     }
 
-    internal fun isSafeFlatName(name: String): Boolean =
-        name.isNotBlank() &&
-            name != "." &&
-            name != ".." &&
-            !name.contains('/') &&
-            !name.contains('\\') &&
-            !name.contains('\u0000')
+    private fun isAllowedEntry(entryName: String, isDirectory: Boolean): Boolean {
+        if (isDirectory) {
+            return entryName == "database" ||
+                entryName == "database/" ||
+                entryName == RECEIPTS_DIR ||
+                entryName == "$RECEIPTS_DIR/"
+        }
+        if (entryName == DB_ENTRY) return true
+        if (entryName.startsWith("$RECEIPTS_DIR/")) {
+            val fileName = entryName.removePrefix("$RECEIPTS_DIR/")
+            return ImageStore.isValidFileName(fileName)
+        }
+        return false
+    }
+
+    private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val value = super.read()
+            if (value != -1) bytesRead++
+            return value
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = super.read(b, off, len)
+            if (count > 0) bytesRead += count
+            return count
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = super.skip(n)
+            if (skipped > 0) bytesRead += skipped
+            return skipped
+        }
+    }
+
+    private const val PUSHBACK_MARGIN_BYTES = 512L
 }

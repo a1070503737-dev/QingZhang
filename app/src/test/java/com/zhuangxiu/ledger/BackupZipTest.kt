@@ -60,9 +60,6 @@ class BackupZipTest {
     fun nonBackupZipFailsValidation() {
         val zipped = ByteArrayOutputStream()
         ZipOutputStream(zipped).use { zip ->
-            zip.putNextEntry(ZipEntry("hello.txt"))
-            zip.write("hi".toByteArray())
-            zip.closeEntry()
             // 路径对了但内容不是 SQLite 数据库
             zip.putNextEntry(ZipEntry(BackupZip.DB_ENTRY))
             zip.write("this is not a database".toByteArray())
@@ -168,5 +165,39 @@ class BackupZipTest {
         assertThrows(IOException::class.java) {
             BackupZip.unzip(ByteArrayInputStream(backslashZip.toByteArray()), temp.newFolder("out-bs"))
         }
+    }
+
+    /** 拒绝 WAL/SHM 及非白名单文件条目 */
+    @Test
+    fun rejectsWalSidecarsAndUnexpectedEntries() {
+        val walZip = ByteArrayOutputStream()
+        ZipOutputStream(walZip).use { zip ->
+            zip.putNextEntry(ZipEntry(BackupZip.DB_ENTRY))
+            zip.write(sqliteHeader)
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("database/renovation.db-wal"))
+            zip.write(byteArrayOf(1, 2, 3))
+            zip.closeEntry()
+        }
+        val walOut = temp.newFolder("out-wal")
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(walZip.toByteArray()), walOut)
+        }
+        assertFalse(File(walOut, "database/renovation.db-wal").exists())
+
+        val extraZip = ByteArrayOutputStream()
+        ZipOutputStream(extraZip).use { zip ->
+            zip.putNextEntry(ZipEntry(BackupZip.DB_ENTRY))
+            zip.write(sqliteHeader)
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("extra/unexpected.txt"))
+            zip.write("bad".toByteArray())
+            zip.closeEntry()
+        }
+        val extraOut = temp.newFolder("out-extra")
+        assertThrows(IOException::class.java) {
+            BackupZip.unzip(ByteArrayInputStream(extraZip.toByteArray()), extraOut)
+        }
+        assertFalse(File(extraOut, "extra/unexpected.txt").exists())
     }
 }

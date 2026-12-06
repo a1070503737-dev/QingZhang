@@ -78,10 +78,16 @@ fun DetailScreen(
         title = "账单详情",
         onBack = onBack,
         actions = {
-            LedgerIconButton(onClick = { onEdit(viewModel.expenseId) }) {
+            LedgerIconButton(
+                onClick = { onEdit(viewModel.expenseId) },
+                enabled = !state.loading && item != null,
+            ) {
                 Icon(Icons.Outlined.Edit, contentDescription = "编辑")
             }
-            LedgerIconButton(onClick = { showDelete = true }) {
+            LedgerIconButton(
+                onClick = { showDelete = true },
+                enabled = !state.loading && item != null,
+            ) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除")
             }
         },
@@ -114,7 +120,6 @@ fun DetailScreen(
                                     modifier = Modifier
                                         .size(92.dp)
                                         .ledgerContainer(RoundedCornerShape(16.dp), SurfaceTone.Flat)
-                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { onViewImage(item.expense.id, index) },
                                 )
                             }
@@ -133,7 +138,7 @@ fun DetailScreen(
             destructive = true,
             onConfirm = {
                 showDelete = false
-                viewModel.delete(onDone = {})
+                viewModel.delete()
             },
             onDismiss = { showDelete = false },
         )

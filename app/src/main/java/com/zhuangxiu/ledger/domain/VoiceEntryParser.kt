@@ -18,16 +18,11 @@ internal data class EntryDraft(
     val time: String = "",
 )
 
-/** Alternative parsers can propose drafts. Parsing can never save a transaction. */
-internal fun interface VoiceTextParser {
-    fun parse(transcript: String, today: LocalDate): List<EntryDraft>
-}
-
 private val chineseWordGap = Regex("(?<=[\\u3400-\\u9fff])\\s+(?=[\\u3400-\\u9fff])")
 internal fun compactChineseSpeech(text: String): String = chineseWordGap.replace(text, "")
 internal fun normalizeVoiceText(text: String): String = Normalizer.normalize(compactChineseSpeech(text), Normalizer.Form.NFKC)
 
-internal object ChineseVoiceParser : VoiceTextParser {
+internal object ChineseVoiceParser {
     private const val CHINESE_DIGITS = "零一二三四五六七八九"
     private const val CHINESE_NUMBER = "零〇一二两三四五六七八九十百千万亿"
     private const val DIGIT = "[0-9零〇一二两三四五六七八九]"
@@ -89,7 +84,7 @@ internal object ChineseVoiceParser : VoiceTextParser {
         "(?<![0-9.+负\\-${CHINESE_NUMBER}元块圆])($DIGIT)\\s*[角毛](?:\\s*($DIGIT)\\s*分)?",
     )
 
-    override fun parse(transcript: String, today: LocalDate): List<EntryDraft> {
+    fun parse(transcript: String, today: LocalDate): List<EntryDraft> {
         val normalized = normalizeVoiceText(transcript)
             .replace(Regex("(?<=\\d),(?=\\d{3}(?:[,.\\s元块圆]|$))"), "")
         var date = today.toString()

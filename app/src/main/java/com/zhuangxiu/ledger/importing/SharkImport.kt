@@ -10,6 +10,7 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.time.LocalDate
+import java.util.Locale
 
 internal const val MAX_FILE = 16 * 1024 * 1024
 internal const val MAX_ROWS = 50_000
@@ -49,7 +50,7 @@ enum class ImportField(val label: String, vararg val aliases: String) {
 }
 
 internal fun canonical(value: String): String = Normalizer.normalize(value.trim(), Normalizer.Form.NFKC)
-private fun headerKey(value: String) = canonical(value).filterNot(Char::isWhitespace).lowercase()
+private fun headerKey(value: String) = canonical(value).filterNot(Char::isWhitespace).lowercase(Locale.ROOT)
 
 data class SheetRow(val number: Int, val cells: List<String>)
 data class ImportSheet(val name: String, val rows: List<SheetRow>, val excel: Boolean = false, val date1904: Boolean = false) {
@@ -193,7 +194,7 @@ object SharkImport {
                 val explicitTime = value(ImportField.TIME)
                 val minute = if (explicitTime.isBlank()) embeddedMinute else parseTime(explicitTime, sheet.excel)
                 val amount = parseAmount(value(ImportField.AMOUNT))
-                val direction = canonical(value(ImportField.DIRECTION)).lowercase()
+                val direction = canonical(value(ImportField.DIRECTION)).lowercase(Locale.ROOT)
                 val kind = when {
                     direction in listOf("收入", "退款", "income", "refund", "入账") -> {
                         require(amount > 0) { "收入或退款金额为负，请在原文件核对方向" }

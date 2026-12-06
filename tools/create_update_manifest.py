@@ -30,13 +30,23 @@ def main():
     args = parser.parse_args()
     try:
         package, code, signers = inspect(args.apk)
-        badging = subprocess.run([tool('aapt'), 'dump', 'badging', str(args.apk)], check=True, capture_output=True, text=True).stdout
+        badging = subprocess.run(
+            [tool('aapt'), 'dump', 'badging', str(args.apk.resolve())],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
         match = re.search(r"versionName='(\d+\.\d+\.\d+)'", badging)
         if package != 'com.zhuangxiu.ledger' or code <= 0 or not match:
             raise ValueError('APK 包名或版本不符合装修记账更新要求')
         version = match[1]
         if args.apk.name != f'renovation-ledger-{version}-signed.apk':
             raise ValueError('APK 文件名必须与包内版本号一致，并使用 signed.apk 后缀')
+        if not args.notes_file.is_file():
+            raise ValueError(f'找不到更新说明文件：{args.notes_file}')
+        notes = args.notes_file.read_text(encoding='utf-8').strip()[:12_000]
+        if not notes:
+            raise ValueError(f'更新说明文件为空：{args.notes_file}')
         size = args.apk.stat().st_size
         if not 0 < size <= 150 * 1024 * 1024:
             raise ValueError('APK 大小不符合更新要求')
@@ -45,7 +55,7 @@ def main():
             'packageName': package,
             'versionName': version,
             'versionCode': code,
-            'notes': args.notes_file.read_text(encoding='utf-8').strip()[:12_000],
+            'notes': notes,
             'apk': {
                 'fileName': args.apk.name,
                 'size': size,
@@ -69,6 +79,8 @@ def main():
                     'sha256': sha256(patch),
                 }
                 print(f'增量附件 {patch.name}，{patch.stat().st_size:,} 字节')
+            else:
+                patch.unlink(missing_ok=True)
         args.output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     except (ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         print(f'生成更新文件失败：{error}', file=sys.stderr)

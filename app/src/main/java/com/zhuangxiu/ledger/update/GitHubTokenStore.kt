@@ -19,26 +19,31 @@ import javax.inject.Singleton
 class GitHubTokenStore @Inject constructor(@param:ApplicationContext context: Context) {
     private val preferences = context.getSharedPreferences("github_update_access", Context.MODE_PRIVATE)
 
+    @Synchronized fun hasStoredToken(): Boolean = preferences.contains(KEY_TOKEN)
+
     @Synchronized fun read(): String {
-        val ciphertext = preferences.getString("encrypted_token", null) ?: return ""
+        val ciphertext = preferences.getString(KEY_TOKEN, null) ?: return ""
         return try { TokenCipher.decrypt(ciphertext, key()) }
         catch (_: Exception) { throw IOException("GitHub 访问设置已失效，请重新设置只读令牌") }
     }
 
     @Synchronized fun save(token: String) {
         val ciphertext = TokenCipher.encrypt(token, key())
-        if (!preferences.edit().putString("encrypted_token", ciphertext).commit()) {
+        if (!preferences.edit().putString(KEY_TOKEN, ciphertext).commit()) {
             throw IOException("无法保存访问设置，请检查手机存储空间")
         }
     }
 
     @Synchronized fun clear() {
-        if (!preferences.edit().remove("encrypted_token").commit()) throw IOException("无法移除访问设置，请重试")
+        if (!preferences.edit().remove(KEY_TOKEN).commit()) throw IOException("无法移除访问设置，请重试")
     }
 
     private fun key(): SecretKey = deviceTokenKey(KEY_ALIAS)
 
-    private companion object { const val KEY_ALIAS = "renovation-ledger-github-update-access" }
+    private companion object {
+        const val KEY_ALIAS = "renovation-ledger-github-update-access"
+        const val KEY_TOKEN = "encrypted_token"
+    }
 }
 
 internal fun deviceTokenKey(alias: String): SecretKey {

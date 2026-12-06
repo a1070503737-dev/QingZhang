@@ -17,7 +17,7 @@ class LauncherShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 系统为静态快捷方式首个 Intent 添加 CLEAR_TASK，隔离入口以保留主任务里的草稿。
-        LedgerShortcut.fromAction(intent.action)?.let { shortcut ->
+        LedgerShortcut.fromAction(intent?.action)?.let { shortcut ->
             startActivity(
                 Intent(this, MainActivity::class.java)
                     .setAction(shortcut.action)

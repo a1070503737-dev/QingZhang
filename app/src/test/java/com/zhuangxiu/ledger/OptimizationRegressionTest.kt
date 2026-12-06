@@ -28,12 +28,16 @@ import com.zhuangxiu.ledger.data.repository.DatabaseSafety
 import com.zhuangxiu.ledger.data.repository.ExpenseRepository
 import com.zhuangxiu.ledger.data.repository.ImageStore
 import com.zhuangxiu.ledger.data.repository.SettingsRepository
+import com.zhuangxiu.ledger.domain.BudgetCalculator
+import com.zhuangxiu.ledger.feedback.stripHiddenHtml
 import com.zhuangxiu.ledger.notification.Notifier
 import com.zhuangxiu.ledger.notification.ReminderChecker
 import com.zhuangxiu.ledger.ui.edit.EditViewModel
 import com.zhuangxiu.ledger.ui.edit.resolvePreferredCameraSelector
 import com.zhuangxiu.ledger.ui.voice.PcmChunkBuffer
 import com.zhuangxiu.ledger.update.VerifiedDownload
+import com.zhuangxiu.ledger.util.Money
+import com.zhuangxiu.ledger.voice.CloudVoiceConfig
 import com.zhuangxiu.ledger.voice.OfflineSpeechModels
 import com.zhuangxiu.ledger.voice.SenseVoiceArtifact
 import java.io.ByteArrayInputStream
@@ -370,5 +374,100 @@ class OptimizationRegressionTest {
         )
         assertFalse(dailyRepo.saveReviewed(duplicateOnDay2, allowSimilar = false))
         assertEquals(2, db.dailyDao().all().size)
+    }
+
+    @Test
+    fun moneyFormatHandlesLongMinValueSafely() {
+        val formatted = Money.format(Long.MIN_VALUE)
+        assertTrue(formatted.startsWith("-¥"))
+        assertEquals("-¥92,233,720,368,547,758.08", formatted)
+        assertEquals("-92,233,720,368,547,758.08", Money.format(Long.MIN_VALUE, withSymbol = false))
+    }
+
+    @Test
+    fun budgetUsageAvoidsPercentOverflow() {
+        val hugeBudget = 100_000_000_000_000_000L
+        val usage = BudgetCalculator.usage(hugeBudget, hugeBudget)
+        assertEquals(100, usage.percent)
+        val over = BudgetCalculator.usage(hugeBudget, hugeBudget + 10_000_000_000_000_000L)
+        assertEquals(110, over.percent)
+    }
+
+    @Test
+    fun expenseRepositoryGuardsAmountsAttachmentsAndArchivedBooks() = runTest {
+        val dailyRepo = DailyRepository(db)
+        val bookId = dailyRepo.addBook("装修防护", BookKind.RENOVATION)
+        val imageStore = ImageStore(File(context.cacheDir, "exp-guard-${UUID.randomUUID()}"))
+        val expenseRepo = ExpenseRepository(db, imageStore)
+        val categoryRepo = CategoryRepository(db)
+        val stageId = categoryRepo.list(CategoryKind.STAGE).first().id
+        val typeId = categoryRepo.list(CategoryKind.TYPE).first().id
+
+        // Reject non-positive amount.
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                expenseRepo.create(ExpenseEntity(totalCents = 0, date = 20_100L, stageId = stageId, typeId = typeId, bookId = bookId))
+            }
+        }
+
+        val file1 = imageStore.importFrom(ByteArrayInputStream(byteArrayOf(1, 2, 3)), "jpg")
+        val id1 = expenseRepo.create(
+            ExpenseEntity(totalCents = 5_000, date = 20_100L, stageId = stageId, typeId = typeId, bookId = bookId),
+            attachmentFiles = listOf(file1),
+        )
+        val att1Id = expenseRepo.get(id1)!!.attachments.single().id
+
+        val id2 = expenseRepo.create(
+            ExpenseEntity(totalCents = 6_000, date = 20_101L, stageId = stageId, typeId = typeId, bookId = bookId),
+        )
+        val exp2 = expenseRepo.get(id2)!!.expense
+        // Attempt to delete attachment belonging to another expense during update of exp2.
+        expenseRepo.update(exp2, settleDate = 20_101L, removedAttachmentIds = listOf(att1Id))
+        assertEquals(1, expenseRepo.get(id1)!!.attachments.size)
+        assertTrue(imageStore.file(file1).exists())
+
+        // Archive book -> reject mutations on archived renovation book.
+        val book = dailyRepo.book(bookId)!!
+        dailyRepo.editBook(book.copy(archived = true))
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                expenseRepo.create(ExpenseEntity(totalCents = 1_000, date = 20_102L, stageId = stageId, typeId = typeId, bookId = bookId))
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                expenseRepo.update(exp2, settleDate = 20_102L)
+            }
+        }
+    }
+
+    @Test
+    fun dailyReviewedBatchPrefixDoesNotMatchSiblingPrefix() = runTest {
+        val dailyRepo = DailyRepository(db)
+        val day = 20_774L
+        val sibling = listOf(DailyEntryEntity("req10:0", 1, 1200, EntryKind.EXPENSE, DailyCategory.FOOD, day, 600, PayMethod.CASH, "A"))
+        assertTrue(dailyRepo.saveReviewed(sibling, allowSimilar = false))
+
+        assertTrue(db.dailyDao().reviewedBatch("req1:", "req1;").isEmpty())
+
+        val target = listOf(DailyEntryEntity("req1:0", 1, 2400, EntryKind.EXPENSE, DailyCategory.SHOPPING, day, 610, PayMethod.WECHAT, "B"))
+        assertTrue(dailyRepo.saveReviewed(target, allowSimilar = false))
+        assertEquals(listOf("req1:0"), db.dailyDao().reviewedBatch("req1:", "req1;").map { it.id })
+        assertTrue(dailyRepo.saveReviewed(target, allowSimilar = false))
+    }
+
+    @Test
+    fun cloudVoiceConfigNormalizesSchemeAndHost() {
+        val normalized = CloudVoiceConfig(
+            baseUrl = "HTTPS://API.DEEPSEEK.COM/v1/",
+            model = "deepseek-chat",
+        ).validated()
+        assertEquals("https://api.deepseek.com/v1", normalized.baseUrl)
+    }
+
+    @Test
+    fun feedbackStripHiddenHtmlRemovesScriptsStylesAndComments() {
+        val html = "<p>已收到</p><!-- hidden --><script>var a = 'x';</script><style>.h{}</style><p>谢谢</p><script unclosed"
+        assertEquals("<p>已收到</p><p>谢谢</p>", stripHiddenHtml(html))
     }
 }

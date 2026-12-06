@@ -113,15 +113,16 @@ class DailyDatabaseTest {
         val book = repo.addBook("旅行")
         repo.save(entry("one").copy(categoryName = "午餐"), false)
         repo.save(entry("two", book = book).copy(categoryName = "旅费"), false)
-        assertEquals(listOf("one"), repo.observeRange(1, 0, 30000).first().map { it.id })
-        assertEquals(listOf("two"), repo.observeRange(book, 0, 30000).first().map { it.id })
+        assertEquals(listOf("one"), repo.observeActual(1, 0, 30000).first().map { it.id })
+        assertEquals(listOf("two"), repo.observeActual(book, 0, 30000).first().map { it.id })
         val projectBook = repo.addBook("翻新", BookKind.RENOVATION)
         repo.save(entry("project", book = projectBook).copy(categoryName = "装修搬运费"), false)
-        assertEquals(listOf("project"), repo.observeRange(projectBook, 0, 30000).first().map { it.id })
+        assertEquals(listOf("project"), repo.observeActual(projectBook, 0, 30000).first().map { it.id })
         assertEquals(listOf("午餐"), repo.categoriesForBook(1).map { it.name })
         assertEquals(listOf("旅费"), repo.categoriesForBook(book).map { it.name })
         assertEquals(listOf("装修搬运费"), repo.categoriesForBook(projectBook).map { it.name })
-        repo.renameBook(book, "出游"); assertEquals("出游", db.dailyDao().book(book)!!.name)
+        repo.editBook(db.dailyDao().book(book)!!.copy(name = "出游"))
+        assertEquals("出游", db.dailyDao().book(book)!!.name)
     }
     @Test fun rejectsInvalidAndStaleUpdates() = runTest {
         for (bad in listOf(entry(amount = 0), entry(amount = -1), entry().copy(category = DailyCategory.SALARY), entry().copy(minute = 1440))) {
@@ -263,7 +264,7 @@ class DailyDatabaseTest {
         manager.restoreFrom(Uri.fromFile(backup))
         db = open(); repo = DailyRepository(db)
         assertEquals("交通卡", db.dailyDao().all().first { it.sourceCategory == "电动车" }.account)
-        assertTrue(repo.categories().any { it.name == "电动车" })
+        assertTrue(db.dailyDao().dailyCategories().any { it.name == "电动车" })
         assertTrue(ImportRepository(db, repo).preview(1, source, parsed).rows.all { it.repeat == Repeat.EXACT })
         val edited = db.dailyDao().all().first { it.sourceCategory == "电动车" }
         repo.save(edited.copy(day = edited.day + 50), editing = true)

@@ -34,4 +34,25 @@ class BackupDatabaseValidatorTest {
         assertThrows(IOException::class.java) { BackupDatabaseValidator.validate(file, 1, "other") }
         assertThrows(IOException::class.java) { BackupDatabaseValidator.validate(file, 2, "expected") }
     }
+
+    @Test fun rejectsDatabasesWithTriggersOrViews() {
+        val triggerDb = temp.newFile("trigger.db")
+        SQLiteDatabase.openOrCreateDatabase(triggerDb, null).use {
+            it.version = 1
+            it.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+            it.execSQL("INSERT INTO room_master_table VALUES (42, 'expected')")
+            it.execSQL("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+            it.execSQL("CREATE TRIGGER evil_trigger AFTER INSERT ON items BEGIN SELECT 1; END")
+        }
+        assertThrows(IOException::class.java) { BackupDatabaseValidator.validate(triggerDb, 1, "expected") }
+
+        val viewDb = temp.newFile("view.db")
+        SQLiteDatabase.openOrCreateDatabase(viewDb, null).use {
+            it.version = 1
+            it.execSQL("CREATE TABLE room_master_table (id INTEGER PRIMARY KEY, identity_hash TEXT)")
+            it.execSQL("INSERT INTO room_master_table VALUES (42, 'expected')")
+            it.execSQL("CREATE VIEW evil_view AS SELECT 1")
+        }
+        assertThrows(IOException::class.java) { BackupDatabaseValidator.validate(viewDb, 1, "expected") }
+    }
 }

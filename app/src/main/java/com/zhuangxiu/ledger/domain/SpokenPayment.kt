@@ -1,6 +1,7 @@
 package com.zhuangxiu.ledger.domain
 
 import com.zhuangxiu.ledger.data.db.PayMethod
+import java.util.Locale
 
 internal object SpokenPayment {
     private val channels = mapOf(
@@ -25,7 +26,7 @@ internal object SpokenPayment {
     private val startPattern = Regex("^$start", RegexOption.IGNORE_CASE)
 
     fun identify(text: String): PayMethod = mentions(normalizeVoiceText(text)).map { match ->
-        channels.getValue(requireNotNull(match.groups["alias"]).value.lowercase())
+        channels.getValue(requireNotNull(match.groups["alias"]).value.lowercase(Locale.ROOT))
     }.distinct().toList().singleOrNull() ?: PayMethod.UNSPECIFIED
 
     fun isStandalone(text: String): Boolean = phrase.matches(text.trim())

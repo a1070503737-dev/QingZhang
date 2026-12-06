@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity() {
             requestNotificationPermissionIfNeeded()
         } else {
             pendingShortcut = LedgerShortcut.fromAction(savedInstanceState.getString(PENDING_SHORTCUT))
+            val savedExpenseId = savedInstanceState.getLong(PENDING_EXPENSE_ID, -1L)
+            if (savedExpenseId > 0L) pendingExpenseId = savedExpenseId
         }
         setContent {
             RenovationLedgerTheme {
@@ -62,14 +64,16 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_SHORTCUT, pendingShortcut?.action)
+        pendingExpenseId?.let { outState.putLong(PENDING_EXPENSE_ID, it) }
     }
 
     private fun handleIntent(intent: Intent?) {
-        LedgerShortcut.fromAction(intent?.action)?.let {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        LedgerShortcut.fromAction(intent.action)?.let {
             pendingShortcut = it
             return
         }
-        val id = intent?.getLongExtra(EXTRA_EXPENSE_ID, -1L) ?: -1L
+        val id = runCatching { intent.getLongExtra(EXTRA_EXPENSE_ID, -1L) }.getOrDefault(-1L)
         if (id > 0) pendingExpenseId = id
     }
 
@@ -86,5 +90,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_EXPENSE_ID = "expense_id"
         private const val PENDING_SHORTCUT = "pending_shortcut"
+        private const val PENDING_EXPENSE_ID = "pending_expense_id"
     }
 }

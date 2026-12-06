@@ -24,13 +24,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewModelScope
 import com.zhuangxiu.ledger.feedback.FeedbackClient
+import com.zhuangxiu.ledger.feedback.MAX_CONTACT_CHARS
+import com.zhuangxiu.ledger.feedback.MAX_FEEDBACK_CHARS
 import com.zhuangxiu.ledger.ui.components.LedgerButton
 import com.zhuangxiu.ledger.ui.components.LedgerCard
 import com.zhuangxiu.ledger.ui.components.SubPageScaffold
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 internal enum class FeedbackStatus { Editing, Sending, Submitted, Unconfirmed }
 
@@ -47,9 +49,11 @@ internal class FeedbackViewModel(private val client: FeedbackClient = FeedbackCl
         _status.value = FeedbackStatus.Sending
         viewModelScope.launch {
             _status.value = try {
-                client.submit(feedback.trim(), contact.trim())
+                client.submit(feedback.trim().take(MAX_FEEDBACK_CHARS), contact.trim().take(MAX_CONTACT_CHARS))
                 FeedbackStatus.Submitted
-            } catch (_: IOException) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 FeedbackStatus.Unconfirmed
             }
         }
@@ -78,7 +82,7 @@ internal fun FeedbackScreen(onBack: () -> Unit, model: FeedbackViewModel = viewM
                         Text("可匿名提交。你填写的内容将通过 Google 表单发送给开发者。")
                         OutlinedTextField(
                             value = feedback,
-                            onValueChange = { feedback = it },
+                            onValueChange = { feedback = it.take(MAX_FEEDBACK_CHARS) },
                             label = { Text("反馈内容") },
                             minLines = 5,
                             maxLines = 8,
@@ -87,7 +91,7 @@ internal fun FeedbackScreen(onBack: () -> Unit, model: FeedbackViewModel = viewM
                         )
                         OutlinedTextField(
                             value = contact,
-                            onValueChange = { contact = it },
+                            onValueChange = { contact = it.take(MAX_CONTACT_CHARS) },
                             label = { Text("联系方式（选填）") },
                             singleLine = true,
                             enabled = !sending,

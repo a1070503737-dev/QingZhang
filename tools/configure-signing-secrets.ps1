@@ -4,12 +4,12 @@
 param(
     [string]$KeystorePath = (Join-Path $PSScriptRoot 'renovation-ledger-release.keystore'),
     [string]$RecoveryPath = (Join-Path $PSScriptRoot 'qingzhang-signing-recovery.txt'),
+    [string]$Repo = 'a1070503737-dev/QingZhang',
     [switch]$SkipBuild
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$repo = 'a1070503737-dev/QingZhang'
 $requiredNames = @(
     'RENOVATION_LEDGER_KEYSTORE_BASE64',
     'RENOVATION_LEDGER_STORE_PASSWORD',
@@ -23,12 +23,15 @@ function Get-RecoveryValue([string]$content, [string]$label) {
     return $match.Groups[1].Value.Trim()
 }
 
-function Set-PrivateGithubSecret([string]$name, [string]$value, [string]$ghPath) {
+function Set-PrivateGithubSecret([string]$name, [string]$value, [string]$ghPath, [string]$targetRepo) {
+    if ($name -notmatch '^[A-Z0-9_]+$') {
+        throw "Invalid secret name: $name"
+    }
     # Pipe the secret to gh via STDIN, not via command-line arguments.
     # No plain-text temporary files, console output, or Git commits.
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $ghPath
-    $info.Arguments = "secret set $name -R $repo"
+    $info.Arguments = "secret set $name -R $targetRepo"
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
@@ -65,31 +68,40 @@ if ($LASTEXITCODE -ne 0) {
     throw 'GitHub CLI is not authenticated. Run gh auth login before retrying.'
 }
 
-$recoveryText = [System.IO.File]::ReadAllText($RecoveryPath, [System.Text.Encoding]::UTF8)
-$storePassword = Get-RecoveryValue $recoveryText '密钥库密码'
-$keyPassword = Get-RecoveryValue $recoveryText '密钥密码'
-if ([string]::IsNullOrWhiteSpace($storePassword) -or [string]::IsNullOrWhiteSpace($keyPassword)) {
-    throw 'Signing passwords are missing.'
-}
-$keystoreBytes = [System.IO.File]::ReadAllBytes($KeystorePath)
-if ($keystoreBytes.Length -lt 1000) { throw 'Keystore file is unexpectedly small.' }
-$keystoreBase64 = [Convert]::ToBase64String($keystoreBytes)
-
-Write-Host "Sending three encrypted Actions secrets to $repo ..."
-Set-PrivateGithubSecret $requiredNames[0] $keystoreBase64 $gh.Source
-Set-PrivateGithubSecret $requiredNames[1] $storePassword $gh.Source
-Set-PrivateGithubSecret $requiredNames[2] $keyPassword $gh.Source
-[Array]::Clear($keystoreBytes, 0, $keystoreBytes.Length)
+$keystoreBytes = $null
 $keystoreBase64 = $null
 $storePassword = $null
 $keyPassword = $null
 $recoveryText = $null
+try {
+    $recoveryText = [System.IO.File]::ReadAllText($RecoveryPath, [System.Text.Encoding]::UTF8)
+    $storePassword = Get-RecoveryValue $recoveryText '密钥库密码'
+    $keyPassword = Get-RecoveryValue $recoveryText '密钥密码'
+    if ([string]::IsNullOrWhiteSpace($storePassword) -or [string]::IsNullOrWhiteSpace($keyPassword)) {
+        throw 'Signing passwords are missing.'
+    }
+    $keystoreBytes = [System.IO.File]::ReadAllBytes($KeystorePath)
+    if ($keystoreBytes.Length -lt 1000) { throw 'Keystore file is unexpectedly small.' }
+    $keystoreBase64 = [Convert]::ToBase64String($keystoreBytes)
+
+    Write-Host "Sending three encrypted Actions secrets to $Repo ..."
+    Set-PrivateGithubSecret $requiredNames[0] $keystoreBase64 $gh.Source $Repo
+    Set-PrivateGithubSecret $requiredNames[1] $storePassword $gh.Source $Repo
+    Set-PrivateGithubSecret $requiredNames[2] $keyPassword $gh.Source $Repo
+} finally {
+    if ($null -ne $keystoreBytes) { [Array]::Clear($keystoreBytes, 0, $keystoreBytes.Length) }
+    $keystoreBytes = $null
+    $keystoreBase64 = $null
+    $storePassword = $null
+    $keyPassword = $null
+    $recoveryText = $null
+}
 
 if (-not $SkipBuild) {
     Write-Host 'Starting the official release pipeline...'
-    & gh workflow run release.yml -R $repo --ref main
+    & gh workflow run release.yml -R $Repo --ref main
     if ($LASTEXITCODE -ne 0) { throw 'Secrets were configured, but workflow dispatch failed. Run the workflow manually.' }
-    Write-Host "Open https://github.com/$repo/actions/workflows/release.yml to verify the result."
+    Write-Host "Open https://github.com/$Repo/actions/workflows/release.yml to verify the result."
 } else {
     Write-Host 'Secrets configured. The build was not started because -SkipBuild was specified.'
 }

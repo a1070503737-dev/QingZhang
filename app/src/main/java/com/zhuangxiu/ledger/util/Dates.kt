@@ -5,11 +5,12 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** 日期工具：数据库里日期统一存 epochDay */
 object Dates {
-    private val FULL = DateTimeFormatter.ofPattern("yyyy年M月d日")
-    private val SHORT = DateTimeFormatter.ofPattern("M月d日")
+    private val FULL = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
+    private val SHORT = DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)
     private val WEEKDAYS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
     fun today(): Long = LocalDate.now().toEpochDay()
