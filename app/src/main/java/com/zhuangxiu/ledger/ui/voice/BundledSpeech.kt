@@ -155,6 +155,7 @@ internal object BundledSpeech {
             if (microphone.state != AudioRecord.STATE_INITIALIZED) throw IOException("麦克风初始化失败")
             microphone.startRecording()
             if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("麦克风无法录音")
+            if (confirmed.isCompleted) return FloatArray(0)
             withContext(Dispatchers.Main.immediate) { onRecording() }
             val deadline = SystemClock.elapsedRealtime() + MAX_RECORDING_SECONDS * 1000L
             while (!confirmed.isCompleted) {

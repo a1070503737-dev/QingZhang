@@ -1,8 +1,6 @@
 package com.zhuangxiu.ledger.ui.voice
 
-import android.app.Activity
-import android.content.ContextWrapper
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +18,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.zhuangxiu.ledger.ui.components.LedgerButton
 import com.zhuangxiu.ledger.ui.components.LedgerCard
+import com.zhuangxiu.ledger.ui.components.SecureScreenEffect
 import com.zhuangxiu.ledger.ui.components.SubPageScaffold
 import com.zhuangxiu.ledger.voice.CloudVoiceClient
 import com.zhuangxiu.ledger.voice.CloudVoiceConfig
@@ -121,18 +118,10 @@ internal fun CloudVoiceScreen(onBack: () -> Unit, model: CloudVoiceViewModel = h
     var key by remember { mutableStateOf("") }
     var config by remember(status.config) { mutableStateOf(status.config) }
     var menu by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val window = remember(context) {
-        generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
-    }
-    DisposableEffect(window) {
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        val secure = ((window?.attributes?.flags ?: 0) and flag) != 0
-        window?.addFlags(flag)
-        onDispose { if (!secure) window?.clearFlags(flag) }
-    }
+    SecureScreenEffect()
+    BackHandler(model.busy) {}
 
-    SubPageScaffold(title = "云端语音整理", onBack = onBack) { modifier ->
+    SubPageScaffold(title = "云端语音整理", onBack = { if (!model.busy) onBack() }) { modifier ->
         Column(modifier.imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
             LedgerCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -203,7 +192,7 @@ internal fun CloudVoiceScreen(onBack: () -> Unit, model: CloudVoiceViewModel = h
                         },
                         label = { Text(if (savedKeyAvailable) "API Key（留空沿用已保存密钥）" else "API Key") },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         singleLine = true,
                         enabled = !model.busy,
                         modifier = Modifier.fillMaxWidth(),
@@ -228,7 +217,14 @@ internal fun CloudVoiceScreen(onBack: () -> Unit, model: CloudVoiceViewModel = h
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("测试并启用") }
                     if (status.configured) {
-                        LedgerButton(onClick = model::clear, enabled = !model.busy, prominent = false) {
+                        LedgerButton(
+                            onClick = {
+                                key = ""
+                                model.clear()
+                            },
+                            enabled = !model.busy,
+                            prominent = false,
+                        ) {
                             Text("移除密钥")
                         }
                     }

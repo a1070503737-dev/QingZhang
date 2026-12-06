@@ -20,14 +20,21 @@ def tool(name):
     raise ValueError(f'找不到 {name}，请设置 ANDROID_HOME 或把 build-tools 加入 PATH')
 
 
-def inspect(apk):
-    result = subprocess.run([tool('apksigner'), 'verify', '--print-certs', str(apk)], capture_output=True, text=True)
+def inspect(apk: Path):
+    if not apk.is_file():
+        raise ValueError(f'找不到 APK 文件：{apk}')
+    resolved = str(apk.resolve())
+    result = subprocess.run(
+        [tool('apksigner'), 'verify', '--min-sdk-version', '26', '--print-certs', resolved],
+        capture_output=True,
+        text=True,
+    )
     if result.returncode:
         raise ValueError(f'{apk.name} 未通过签名验证（可能未签名）')
     certs = set(re.findall(r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})', result.stdout))
     if not certs:
         raise ValueError(f'{apk.name} 无法读取签名指纹')
-    result = subprocess.run([tool('aapt'), 'dump', 'badging', str(apk)], check=True, capture_output=True, text=True)
+    result = subprocess.run([tool('aapt'), 'dump', 'badging', resolved], check=True, capture_output=True, text=True)
     match = re.search(r"package: name='([^']+)' versionCode='(\d+)'", result.stdout)
     if not match:
         raise ValueError(f'{apk.name} 无法读取包名/版本')

@@ -2,6 +2,7 @@ package com.zhuangxiu.ledger.voice
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.zhuangxiu.ledger.update.VerifiedDownload
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -53,6 +54,7 @@ internal class OfflineSpeechModels internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val access = Mutex()
     private var task: Job? = null
+    @Volatile
     private var verified = false
     private val _state = MutableStateFlow(snapshot())
     val state = _state.asStateFlow()
@@ -62,7 +64,7 @@ internal class OfflineSpeechModels internal constructor(
     @Synchronized
     fun select(useSenseVoice: Boolean) {
         if (task != null || useSenseVoice && !installed()) return
-        preferences.edit().putBoolean(SENSE_VOICE, useSenseVoice).apply()
+        preferences.edit { putBoolean(SENSE_VOICE, useSenseVoice) }
         _state.value = snapshot()
     }
 
@@ -92,10 +94,10 @@ internal class OfflineSpeechModels internal constructor(
             }
             ensureActive()
             verified = true
-            preferences.edit()
-                .putBoolean(SENSE_VOICE, true)
-                .putString(VERIFIED_STAMP, currentStamp())
-                .apply()
+            preferences.edit {
+                putBoolean(SENSE_VOICE, true)
+                putString(VERIFIED_STAMP, currentStamp())
+            }
         }
     }
 
@@ -108,10 +110,10 @@ internal class OfflineSpeechModels internal constructor(
     fun remove() {
         if (task != null) return
         manage(SpeechModelOperation.REMOVING) { ensureActive ->
-            preferences.edit()
-                .putBoolean(SENSE_VOICE, false)
-                .remove(VERIFIED_STAMP)
-                .apply()
+            preferences.edit {
+                putBoolean(SENSE_VOICE, false)
+                remove(VERIFIED_STAMP)
+            }
             verified = false
             for (file in artifacts.flatMap { listOf(it.target(directory), it.partial(directory)) }) {
                 ensureActive()
@@ -121,9 +123,10 @@ internal class OfflineSpeechModels internal constructor(
     }
 
     /** 清除缓存校验戳，供原生加载异常后在下次触发完整 SHA-256 校验。 */
+    @Synchronized
     fun invalidateVerification() {
         verified = false
-        preferences.edit().remove(VERIFIED_STAMP).apply()
+        preferences.edit { remove(VERIFIED_STAMP) }
     }
 
     /** The files remain available until the native recognizer has opened both. */
@@ -142,15 +145,19 @@ internal class OfflineSpeechModels internal constructor(
             }
             if (damaged != null) {
                 damaged.target(directory).delete()
-                preferences.edit()
-                    .putBoolean(SENSE_VOICE, false)
-                    .remove(VERIFIED_STAMP)
-                    .apply()
-                _state.value = snapshot(error = "模型文件已损坏，请重新下载")
+                preferences.edit {
+                    putBoolean(SENSE_VOICE, false)
+                    remove(VERIFIED_STAMP)
+                }
+                synchronized(this) {
+                    if (task == null) {
+                        _state.value = snapshot(error = "模型文件已损坏，请重新下载")
+                    }
+                }
                 return@withLock null
             }
             verified = true
-            preferences.edit().putString(VERIFIED_STAMP, currentStamp()).apply()
+            preferences.edit { putString(VERIFIED_STAMP, currentStamp()) }
         }
         val modelFile = artifacts.firstOrNull { it.name == SenseVoiceSource.model.name }?.target(directory)
             ?: SenseVoiceSource.model.target(directory)

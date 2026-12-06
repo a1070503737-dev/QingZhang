@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,10 +27,10 @@ data class ReminderSettings(
 @Singleton
 class SettingsRepository @Inject constructor(private val dataStore: DataStore<Preferences>) {
 
-    val selectedBook: Flow<Long> = dataStore.data.map { it[androidx.datastore.preferences.core.longPreferencesKey("selected_book")] ?: 1L }
+    val selectedBook: Flow<Long> = dataStore.data.map { it[KEY_SELECTED_BOOK] ?: 1L }
 
     suspend fun selectBook(id: Long) {
-        dataStore.edit { it[androidx.datastore.preferences.core.longPreferencesKey("selected_book")] = id }
+        dataStore.edit { it[KEY_SELECTED_BOOK] = id }
     }
 
     val reminderSettings: Flow<ReminderSettings> = dataStore.data.map { prefs ->
@@ -63,6 +64,7 @@ class SettingsRepository @Inject constructor(private val dataStore: DataStore<Pr
     }
 
     private companion object {
+        val KEY_SELECTED_BOOK = longPreferencesKey("selected_book")
         val KEY_PAYMENT_REMINDER = booleanPreferencesKey("payment_reminder_enabled")
         val KEY_REMIND_DAYS = intPreferencesKey("remind_days_before")
         val KEY_BUDGET_ALERT = booleanPreferencesKey("budget_alert_enabled")

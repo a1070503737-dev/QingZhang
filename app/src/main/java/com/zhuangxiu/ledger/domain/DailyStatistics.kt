@@ -7,6 +7,7 @@ data class DailyTotals(val income: Long = 0, val expense: Long = 0) {
     val balance: Long get() = Math.subtractExact(income, expense)
 }
 data class DailyMonth(val month: YearMonth, val totals: DailyTotals)
+data class CategorySlice(val categoryId: Long, val name: String, val cents: Long)
 data class DailySummary(
     val totals: DailyTotals,
     val categories: List<Pair<String, Long>>,

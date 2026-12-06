@@ -30,7 +30,7 @@ class CategoryRepository @Inject constructor(private val db: AppDatabase) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@withTransaction false
         if (dao.listByKind(category.kind).any { it.id != category.id && it.name == trimmed }) return@withTransaction false
-        dao.update(category.copy(name = trimmed))
+        dao.updateName(category.id, trimmed)
         true
     }
 

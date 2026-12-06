@@ -47,6 +47,7 @@ import com.zhuangxiu.ledger.ui.components.LedgerSegments
 import com.zhuangxiu.ledger.ui.components.SubPageScaffold
 import com.zhuangxiu.ledger.ui.components.TextInputDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,22 +71,32 @@ class CategoriesViewModel @Inject constructor(
         _message.value = null
     }
 
-    fun add(kind: CategoryKind, name: String) = viewModelScope.launch {
+    fun add(kind: CategoryKind, name: String) = runSafely {
         if (categoryRepository.add(kind, name) == null) _message.value = "已经有叫“$name”的${kind.label}了"
     }
 
-    fun rename(category: CategoryEntity, name: String) = viewModelScope.launch {
+    fun rename(category: CategoryEntity, name: String) = runSafely {
         if (!categoryRepository.rename(category, name)) _message.value = "已经有叫“$name”的${category.kind.label}了"
     }
 
-    fun delete(category: CategoryEntity) = viewModelScope.launch {
+    fun delete(category: CategoryEntity) = runSafely {
         if (!categoryRepository.delete(category)) {
             _message.value = "“${category.name}”已有账单在使用，或是最后一个分类，不能删除。可以改名，或先把相关账单改到其他分类。"
         }
     }
 
-    fun move(category: CategoryEntity, offset: Int) = viewModelScope.launch {
+    fun move(category: CategoryEntity, offset: Int) = runSafely {
         categoryRepository.move(category, offset)
+    }
+
+    private fun runSafely(block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            _message.value = "操作失败，请重试"
+        }
     }
 }
 

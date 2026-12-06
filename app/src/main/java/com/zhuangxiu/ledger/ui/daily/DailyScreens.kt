@@ -133,12 +133,14 @@ import com.zhuangxiu.ledger.ui.components.incomeExpenseText
 import com.zhuangxiu.ledger.ui.components.SubPageScaffold
 import com.zhuangxiu.ledger.ui.components.ledgerTextFieldColors
 import com.zhuangxiu.ledger.ui.components.ledgerContainer
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zhuangxiu.ledger.ui.theme.LedgerTheme
 import com.zhuangxiu.ledger.util.Money
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import kotlin.math.abs
 
 fun DailyCategory.icon(): ImageVector = when (this) {
@@ -404,7 +406,7 @@ fun DailyHomeScreen(
     var query by rememberSaveable { mutableStateOf("") }
     val density = LocalDensity.current
     var addButtonHeight by remember { mutableIntStateOf(0) }
-    val showEntryAction = (canAdd || entryAction != null) && WindowInsets.ime.getBottom(density) == 0
+    val showEntryAction = canAdd && WindowInsets.ime.getBottom(density) == 0
     val summaryEntries = state.summary?.entries.orEmpty()
     val dayGroups = remember(query, summaryEntries) {
         filterAndGroupDailyEntries(summaryEntries, query)
@@ -540,7 +542,7 @@ fun DailyHomeScreen(
                             DailyEntryRow(
                                 entry,
                                 bookNames[entry.bookId],
-                                onClick = if (readOnly) null else ({ onEdit(entry.id) }),
+                                onClick = if (showActions) ({ onEdit(entry.id) }) else null,
                                 showActions = showActions,
                                 onDelete = if (showActions && onDelete != null) ({ onDelete(entry.id) }) else null,
                             )
@@ -688,15 +690,15 @@ private fun formatCalendarCellAmount(cents: Long, compactMode: Boolean): String 
     val absCents = abs(cents)
     if (compactMode) {
         return when {
-            absCents >= 1_000_000L -> "$sign${"%.1f".format(absCents / 1_000_000.0)}w"
-            absCents >= 100_000L -> "$sign${"%.1f".format(absCents / 100_000.0)}k"
+            absCents >= 1_000_000L -> "$sign${"%.1f".format(Locale.ROOT, absCents / 1_000_000.0)}w"
+            absCents >= 100_000L -> "$sign${"%.1f".format(Locale.ROOT, absCents / 100_000.0)}k"
             else -> "$sign${absCents / 100}"
         }
     }
     return when {
-        absCents >= 10_000_000L -> "$sign${"%.1f".format(absCents / 1_000_000.0)}万"
-        absCents >= 1_000_000L -> "$sign${"%.2f".format(absCents / 1_000_000.0)}万"
-        else -> "$sign${"%.2f".format(absCents / 100.0)}"
+        absCents >= 10_000_000L -> "$sign${"%.1f".format(Locale.ROOT, absCents / 1_000_000.0)}万"
+        absCents >= 1_000_000L -> "$sign${"%.2f".format(Locale.ROOT, absCents / 1_000_000.0)}万"
+        else -> "$sign${"%.2f".format(Locale.ROOT, absCents / 100.0)}"
     }
 }
 
@@ -707,10 +709,15 @@ private fun IncomeExpenseCalendarSection(
     entries: List<DailyEntryEntity>,
     onEdit: ((String) -> Unit)?,
     bookNames: Map<Long, String>,
+    archivedBookIds: Set<Long> = emptySet(),
 ) {
     val isDark = LedgerTheme.isDark
     val haptic = LocalHapticFeedback.current
-    val today = remember { LocalDate.now() }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
 
     val dayMap = remember(entries) {
         val grouped = entries.groupBy { it.day }
@@ -735,12 +742,6 @@ private fun IncomeExpenseCalendarSection(
     }
 
     var selectedEpochDay by rememberSaveable(month.toString()) { mutableLongStateOf(defaultEpochDay) }
-    LaunchedEffect(month, entries.size) {
-        val selMonth = YearMonth.from(LocalDate.ofEpochDay(selectedEpochDay))
-        if (selMonth != month) {
-            selectedEpochDay = defaultEpochDay
-        }
-    }
 
     var viewModeIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = 日历网格, 1 = 每日柱状图
     var metricIndex by rememberSaveable { mutableIntStateOf(0) }   // 0 = 净收支, 1 = 支出, 2 = 收入
@@ -1125,7 +1126,7 @@ private fun IncomeExpenseCalendarSection(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             variant = SurfaceTone.Flat,
-                            onClick = onEdit?.let { handler -> { handler(entry.id) } },
+                            onClick = if (onEdit != null && entry.bookId !in archivedBookIds) ({ onEdit(entry.id) }) else null,
                         ) {
                             Row(
                                 Modifier
@@ -1164,7 +1165,7 @@ private fun IncomeExpenseCalendarSection(
                                             )
                                         }
                                     }
-                                    val timePart = if (entry.minute < 0) null else "%02d:%02d".format(entry.minute / 60, entry.minute % 60)
+                                    val timePart = if (entry.minute < 0) null else "%02d:%02d".format(Locale.ROOT, entry.minute / 60, entry.minute % 60)
                                     val subInfo = listOfNotNull(timePart, entry.note.takeIf { it.isNotBlank() }).joinToString(" · ")
                                     if (subInfo.isNotEmpty()) {
                                         Text(
@@ -1177,7 +1178,7 @@ private fun IncomeExpenseCalendarSection(
                                     }
                                 }
                                 Text(
-                                    text = (if (isInc) "+" else "-") + "%.2f".format(entry.amountCents / 100.0),
+                                    text = (if (isInc) "+" else "-") + Money.format(entry.amountCents, withSymbol = false),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = amounts.transaction(isInc),
@@ -1200,6 +1201,7 @@ fun DailyStatsScreen(
     onToday: () -> Unit,
     onEdit: ((String) -> Unit)? = null,
     bookNames: Map<Long, String> = emptyMap(),
+    archivedBookIds: Set<Long> = emptySet(),
 ) {
     LedgerBackground {
         Scaffold(containerColor = Color.Transparent, topBar = header, bottomBar = bottomBar) { padding ->
@@ -1227,6 +1229,7 @@ fun DailyStatsScreen(
                             entries = summary.entries,
                             onEdit = onEdit,
                             bookNames = bookNames,
+                            archivedBookIds = archivedBookIds,
                         )
                     }
                     item {
@@ -1356,15 +1359,14 @@ fun BooksScreen(
     onClearError: () -> Unit,
     onEditingChange: (Boolean) -> Unit = {},
 ) {
-    var editingId by rememberSaveable { mutableStateOf(0L) }
+    var editingId by rememberSaveable { mutableLongStateOf(0L) }
     var kind by rememberSaveable { mutableStateOf(BookKind.DAILY) }
     var trackPayments by rememberSaveable { mutableStateOf(true) }
     var trackPhotos by rememberSaveable { mutableStateOf(true) }
     var archived by rememberSaveable { mutableStateOf(false) }
     var showDialog by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    LaunchedEffect(state.error) { if (state.error != null) saving = false }
+    val saving = state.saving
     DisposableEffect(showDialog) {
         onEditingChange(showDialog)
         onDispose { onEditingChange(false) }
@@ -1437,10 +1439,7 @@ fun BooksScreen(
                                 }
                                 if (book.archived) {
                                     LedgerButton(
-                                        onClick = {
-                                            saving = true
-                                            onSave(book.copy(archived = false)) { saving = false }
-                                        },
+                                        onClick = { onSave(book.copy(archived = false)) {} },
                                         enabled = !saving,
                                         prominent = false,
                                         modifier = Modifier.align(Alignment.End),
@@ -1547,12 +1546,7 @@ fun BooksScreen(
                     enabled = name.isNotBlank() && !saving,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
-                        saving = true
                         onClearError()
-                        val done = {
-                            showDialog = false
-                            saving = false
-                        }
                         onSave(
                             BookEntity(
                                 editingId,
@@ -1562,7 +1556,7 @@ fun BooksScreen(
                                 trackPayments && kind == BookKind.RENOVATION,
                                 trackPhotos && kind == BookKind.RENOVATION,
                             ),
-                            done,
+                            { showDialog = false },
                         )
                     },
                 ) {

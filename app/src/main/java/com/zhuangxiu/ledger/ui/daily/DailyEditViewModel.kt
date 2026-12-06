@@ -50,10 +50,10 @@ class DailyEditViewModel @Inject constructor(private val repository: DailyReposi
                 day = it.day, minute = it.minute, method = it.payMethod, note = it.note, categoryName = it.categoryName,
                 originalCategory = it.sourceCategory, account = it.account, sourceMethod = it.sourceMethod) } ?: DailyEditState()
             _state.value = base.copy(amount = saved["amount"] ?: base.amount,
-                kind = saved.get<String>("kind")?.let(EntryKind::valueOf) ?: base.kind,
-                category = saved.get<String>("category")?.let(DailyCategory::valueOf) ?: base.category,
+                kind = saved.get<String>("kind")?.let { name -> EntryKind.entries.firstOrNull { it.name == name } } ?: base.kind,
+                category = saved.get<String>("category")?.let { name -> DailyCategory.entries.firstOrNull { it.name == name } } ?: base.category,
                 day = saved["day"] ?: base.day, minute = saved["minute"] ?: base.minute,
-                method = saved.get<String>("method")?.let(PayMethod::valueOf) ?: base.method,
+                method = saved.get<String>("method")?.let { name -> PayMethod.entries.firstOrNull { it.name == name } } ?: base.method,
                 note = saved["note"] ?: base.note, loading = false, complete = saved["complete"] ?: false,
                 categoryName = if (saved.contains("categoryName")) saved["categoryName"] else base.categoryName,
                 sourceMethod = if (saved.contains("sourceMethod")) saved["sourceMethod"] else base.sourceMethod,
@@ -84,7 +84,10 @@ class DailyEditViewModel @Inject constructor(private val repository: DailyReposi
                 importFingerprint = original?.importFingerprint, importBatchId = original?.importBatchId), editing)
         }
     }
-    fun delete() { if (editing && !_state.value.busy && !_state.value.complete) operate(Result.DELETED) { repository.delete(id) } }
+    fun delete() {
+        val s = _state.value
+        if (editing && !s.loading && !s.missing && !s.busy && !s.complete) operate(Result.DELETED) { repository.delete(id) }
+    }
 
     fun consumeSaveFeedback(): Boolean {
         val pending = saveFeedbackPending

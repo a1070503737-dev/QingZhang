@@ -18,31 +18,30 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: qingzhang-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prev_tag: ${{ steps.meta.outputs.prev_tag }}
+      prev_version: ${{ steps.meta.outputs.prev_version }}
+      notes_file: ${{ steps.meta.outputs.notes_file }}
     steps:
-      - name: Verify signing secrets are configured
-        shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.RENOVATION_LEDGER_KEYSTORE_BASE64 }}
-          STOREPASS: ${{ secrets.RENOVATION_LEDGER_STORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$KEYSTORE_B64" || -z "$STOREPASS" ]]; then
-            echo '::error::Missing signing secrets (RENOVATION_LEDGER_KEYSTORE_BASE64 / RENOVATION_LEDGER_STORE_PASSWORD).'
-            exit 1
-          fi
-
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Resolve version and release metadata
         id: meta
@@ -76,10 +75,19 @@ jobs:
           fi
 
           notes_file="${INPUT_NOTES_FILE:-docs/RELEASE-$version_name.md}"
-          if [[ ! -f "$notes_file" ]]; then
-            echo "::error::Release notes file not found: $notes_file"
-            exit 1
-          fi
+          python3 - "$notes_file" <<'PY'
+          import sys
+          from pathlib import Path
+
+          root = Path.cwd().resolve()
+          candidate = (root / sys.argv[1]).resolve()
+          if not candidate.is_relative_to(root):
+              raise SystemExit(f"Release notes path escapes repository workspace: {sys.argv[1]}")
+          if not candidate.is_file():
+              raise SystemExit(f"Release notes file not found: {sys.argv[1]}")
+          if not candidate.read_text(encoding="utf-8").strip():
+              raise SystemExit(f"Release notes file is empty: {sys.argv[1]}")
+          PY
 
           prev_tag="$INPUT_PREV_TAG"
           if [[ -z "$prev_tag" ]]; then
@@ -104,23 +112,68 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
-      - name: Run tests, lint, and build unsigned release APK
+      - name: Run unit tests, lint, and build unsigned release APK
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify unsigned release APK packaging
+        run: python3 tools/verify_apk_packaging.py app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Upload unsigned release APK artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: unsigned-release-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+
+  sign-and-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Verify signing secrets are configured
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.RENOVATION_LEDGER_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.RENOVATION_LEDGER_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$STOREPASS" ]]; then
+            echo '::error::Missing signing secrets (RENOVATION_LEDGER_KEYSTORE_BASE64 / RENOVATION_LEDGER_STORE_PASSWORD).'
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Android SDK build tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'build-tools;36.0.0'
+
+      - name: Download unsigned release APK artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: unsigned-release-apk
+          path: unsigned-artifact
 
       - name: Align (16 KB), sign, verify against previous release, and build update manifest
         id: package
@@ -130,11 +183,11 @@ jobs:
           STOREPASS: ${{ secrets.RENOVATION_LEDGER_STORE_PASSWORD }}
           KEYPASS: ${{ secrets.RENOVATION_LEDGER_KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
-          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
-          PREV_VERSION: ${{ steps.meta.outputs.prev_version }}
-          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          PREV_TAG: ${{ needs.build.outputs.prev_tag }}
+          PREV_VERSION: ${{ needs.build.outputs.prev_version }}
+          NOTES_FILE: ${{ needs.build.outputs.notes_file }}
         run: |
           set -euo pipefail
           umask 077
@@ -149,28 +202,8 @@ jobs:
           export STOREPASS KEYPASS
 
           tools_dir="$ANDROID_HOME/build-tools/36.0.0"
-          unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
+          unsigned="unsigned-artifact/app-release-unsigned.apk"
           test -s "$unsigned"
-
-          # Verify arm64-v8a only and no Tesseract artifacts
-          python3 - "$unsigned" <<'PY'
-          import sys
-          import zipfile
-
-          with zipfile.ZipFile(sys.argv[1]) as zf:
-              names = zf.namelist()
-              so_files = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
-              assert so_files, "Expected native libraries in release APK"
-              abis = {n.split("/")[1] for n in so_files}
-              assert abis == {"arm64-v8a"}, f"Expected arm64-v8a only, found: {sorted(abis)}"
-              for n in so_files:
-                  assert zf.getinfo(n).compress_type == zipfile.ZIP_STORED, f"Expected uncompressed .so: {n}"
-              forbidden = [
-                  n for n in names
-                  if n.startswith("assets/ocr/") or "tesseract" in n.lower() or "lept" in n.lower()
-              ]
-              assert not forbidden, f"Unexpected Tesseract artifacts: {forbidden[:10]}"
-          PY
 
           # 16 KB page-aligned zipalign before apksigner
           "$tools_dir/zipalign" -f -P 16 4 "$unsigned" "$work/aligned.apk"
@@ -189,8 +222,8 @@ jobs:
             --out "$signed_apk" \
             "$work/aligned.apk"
 
-          "$tools_dir/apksigner" verify --verbose --print-certs "$signed_apk"
-          "$tools_dir/zipalign" -c -P 16 4 "$signed_apk"
+          "$tools_dir/apksigner" verify --min-sdk-version 26 --verbose --print-certs "$signed_apk"
+          python3 tools/verify_apk_packaging.py "$signed_apk" --check-alignment
 
           # Download previous signed release APK and verify upgrade compatibility
           prev_apk_name="renovation-ledger-$PREV_VERSION-signed.apk"
@@ -300,9 +333,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          TAG: ${{ needs.build.outputs.tag }}
+          NOTES_FILE: ${{ needs.build.outputs.notes_file }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           CHECKSUM_FILE: ${{ steps.package.outputs.checksum_file }}
           PATCH_NAME: ${{ steps.package.outputs.patch_name }}
@@ -369,12 +402,13 @@ jobs:
 
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
-      - name: Verify public update.json and direct APK download URLs
+      - name: Verify public update.json and direct release download URLs
         shell: bash
         env:
-          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
+          PATCH_NAME: ${{ steps.package.outputs.patch_name }}
         run: |
           set -euo pipefail
           manifest_url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json"
@@ -396,6 +430,10 @@ jobs:
 
           curl -fsSI -L "$latest_apk_url" >/dev/null
           curl -fsSI -L "$versioned_apk_url" >/dev/null
+          if [[ -n "$PATCH_NAME" ]]; then
+            patch_url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION_NAME/$PATCH_NAME"
+            curl -fsSI -L "$patch_url" >/dev/null
+          fi
 
           {
             echo "### 轻账 $VERSION_NAME (versionCode $VERSION_CODE) 发布成功"

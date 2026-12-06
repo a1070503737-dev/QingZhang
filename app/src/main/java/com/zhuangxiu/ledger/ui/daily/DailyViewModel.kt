@@ -20,6 +20,7 @@ data class BookState(
     val error: String? = null,
     val all: Boolean = false,
     val loaded: Boolean = false,
+    val saving: Boolean = false,
 )
 data class DailyState(val month: YearMonth = YearMonth.now(), val summary: DailySummary? = null, val error: String? = null)
 data class DeleteEntryResult(val deleted: DailyEntryEntity? = null, val message: String)
@@ -33,10 +34,11 @@ class DailyViewModel @Inject constructor(
 ) : ViewModel() {
     private val error = MutableStateFlow<String?>(null)
     private val historyBook = saved.getStateFlow<Long?>("historyBook", null)
-    val books = combine(repository.books, settings.selectedBook, error, historyBook) { books, selected, error, historyId ->
+    private val savingBook = MutableStateFlow(false)
+    val books = combine(repository.books, settings.selectedBook, error, historyBook, savingBook) { books, selected, error, historyId, saving ->
         val active = books.filterNot { it.archived }
         val history = books.firstOrNull { it.id == historyId && it.archived }
-        BookState(books, history ?: active.firstOrNull { it.id == selected } ?: active.firstOrNull(), error, selected == 0L && history == null, loaded = true)
+        BookState(books, history ?: active.firstOrNull { it.id == selected } ?: active.firstOrNull(), error, selected == 0L && history == null, loaded = true, saving = saving)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BookState())
     private val month = saved.getStateFlow("month", YearMonth.now().toString())
     val daily = combine(books, month) { state, month -> (if (state.all) 0L else state.selected?.id) to YearMonth.parse(month) }
@@ -90,13 +92,26 @@ class DailyViewModel @Inject constructor(
         }
     }
 
-    fun saveBook(book: BookEntity, done: () -> Unit) = action {
-        if (book.id == 0L) {
-            settings.selectBook(repository.addBook(book.name, book.kind, book.trackPayments, book.trackPhotos))
-            saved["historyBook"] = null
+    fun saveBook(book: BookEntity, done: () -> Unit) {
+        if (savingBook.value) return
+        savingBook.value = true
+        viewModelScope.launch {
+            try {
+                if (book.id == 0L) {
+                    settings.selectBook(repository.addBook(book.name, book.kind, book.trackPayments, book.trackPhotos))
+                    saved["historyBook"] = null
+                } else {
+                    repository.editBook(book)
+                }
+                done()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error.value = e.message ?: "操作失败，请重试"
+            } finally {
+                savingBook.value = false
+            }
         }
-        else repository.editBook(book)
-        done()
     }
     fun clearError() { error.value = null }
     private fun action(block: suspend () -> Unit) { viewModelScope.launch {

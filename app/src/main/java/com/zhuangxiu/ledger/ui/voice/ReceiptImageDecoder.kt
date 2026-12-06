@@ -7,9 +7,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
-import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.createBitmap
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -96,7 +97,7 @@ internal class ReceiptImageDecoder(private val context: Context) {
             return bitmap to rotation
         }
         val rgb = try {
-            val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            val result = createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
             try {
                 Canvas(result).apply {
                     drawColor(Color.WHITE)

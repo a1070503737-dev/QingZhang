@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 internal data class VoiceEntryState(
     val text: String = "",
     val drafts: List<EntryDraft> = emptyList(),
+    val draftIds: List<Long> = emptyList(),
     val bookName: String? = null,
     val saving: Boolean = false,
     val parsing: Boolean = false,
@@ -66,10 +67,13 @@ internal class VoiceEntryViewModel @Inject constructor(
     val speechModels: OfflineSpeechModels,
 ) : ViewModel() {
     private var parseJob: Job? = null
+    private var nextDraftId = 1L
+    private val initialDrafts = saved.get<ArrayList<Bundle>>("voiceDrafts")?.map(::decodeDraft).orEmpty()
     private val _state = MutableStateFlow(
         VoiceEntryState(
             text = saved.get<String>("voiceText").orEmpty(),
-            drafts = saved.get<ArrayList<Bundle>>("voiceDrafts")?.map(::decodeDraft).orEmpty(),
+            drafts = initialDrafts,
+            draftIds = List(initialDrafts.size) { nextDraftId++ },
             bookName = saved["voiceBookName"],
             complete = saved["voiceComplete"] ?: false,
             fromImage = saved["voiceFromImage"] ?: false,
@@ -129,7 +133,8 @@ internal class VoiceEntryViewModel @Inject constructor(
 
     private fun showReceipt(text: String) {
         val draft = ReceiptDraftParser.parse(text, LocalDate.now())
-        updateDrafts(listOfNotNull(draft), text)
+        val drafts = listOfNotNull(draft)
+        updateDrafts(drafts, freshDraftIds(drafts.size), text)
         when {
             draft == null -> _state.update { it.copy(error = "图片里没有读到文字，可以手动输入") }
             draft.amount.isBlank() -> _state.update { it.copy(notice = "没有识别到明确的实付金额，请核对后填写") }
@@ -147,9 +152,10 @@ internal class VoiceEntryViewModel @Inject constructor(
     }
 
     fun text(value: String) {
-        if (_state.value.busy || value.length > LedgerEntryService.MAX_TRANSCRIPT) return
-        saved["voiceText"] = value
-        updateDrafts(emptyList(), value)
+        if (_state.value.busy) return
+        val trimmed = value.take(LedgerEntryService.MAX_TRANSCRIPT)
+        saved["voiceText"] = trimmed
+        updateDrafts(emptyList(), emptyList(), trimmed)
     }
 
     fun parse() {
@@ -190,22 +196,34 @@ internal class VoiceEntryViewModel @Inject constructor(
     private fun showParsed(parsed: List<EntryDraft>) {
         when {
             parsed.isEmpty() -> {
-                updateDrafts(emptyList())
+                updateDrafts(emptyList(), emptyList())
                 _state.update { it.copy(error = "未找到可记的账目，请检查转写文字") }
             }
             parsed.size > LedgerEntryService.MAX_DRAFTS -> _state.update { it.copy(error = "一次最多解析 20 笔，请分批输入") }
-            else -> updateDrafts(parsed)
+            else -> updateDrafts(parsed, freshDraftIds(parsed.size))
         }
     }
 
     fun edit(index: Int, transform: (EntryDraft) -> EntryDraft) {
         val state = _state.value
-        if (!state.busy) updateDrafts(state.drafts.mapIndexed { i, draft -> if (i == index) transform(draft) else draft })
+        if (!state.busy && index in state.drafts.indices) {
+            val nextDrafts = state.drafts.mapIndexed { i, draft -> if (i == index) transform(draft) else draft }
+            val nextIds = if (state.draftIds.size == state.drafts.size) state.draftIds else freshDraftIds(nextDrafts.size)
+            updateDrafts(nextDrafts, nextIds)
+        }
     }
 
     fun remove(index: Int) {
         val state = _state.value
-        if (!state.busy) updateDrafts(state.drafts.filterIndexed { i, _ -> i != index })
+        if (!state.busy && index in state.drafts.indices) {
+            val nextDrafts = state.drafts.filterIndexed { i, _ -> i != index }
+            val nextIds = if (state.draftIds.size == state.drafts.size) {
+                state.draftIds.filterIndexed { i, _ -> i != index }
+            } else {
+                freshDraftIds(nextDrafts.size)
+            }
+            updateDrafts(nextDrafts, nextIds)
+        }
     }
 
     fun dismissSimilar() = _state.update { it.copy(confirmSimilar = false) }
@@ -236,7 +254,13 @@ internal class VoiceEntryViewModel @Inject constructor(
         }
     }
 
-    private fun updateDrafts(drafts: List<EntryDraft>, text: String = _state.value.text) {
+    private fun freshDraftIds(count: Int): List<Long> = List(count) { nextDraftId++ }
+
+    private fun updateDrafts(
+        drafts: List<EntryDraft>,
+        draftIds: List<Long>,
+        text: String = _state.value.text,
+    ) {
         saved["voiceDrafts"] = ArrayList(drafts.map { draft ->
             Bundle().apply {
                 putString("kind", draft.kind?.name)
@@ -248,14 +272,23 @@ internal class VoiceEntryViewModel @Inject constructor(
                 putString("time", draft.time)
             }
         })
-        _state.update { it.copy(text = text, drafts = drafts, error = null, notice = null, confirmSimilar = false) }
+        _state.update {
+            it.copy(
+                text = text,
+                drafts = drafts,
+                draftIds = draftIds,
+                error = null,
+                notice = null,
+                confirmSimilar = false,
+            )
+        }
     }
 
     private fun decodeDraft(bundle: Bundle) = EntryDraft(
-        kind = bundle.getString("kind")?.let(EntryKind::valueOf),
+        kind = bundle.getString("kind")?.let { name -> EntryKind.entries.firstOrNull { it.name == name } },
         amount = bundle.getString("amount").orEmpty(),
         date = bundle.getString("date").orEmpty(),
-        category = bundle.getString("category")?.let(DailyCategory::valueOf),
+        category = bundle.getString("category")?.let { name -> DailyCategory.entries.firstOrNull { it.name == name } },
         note = bundle.getString("note").orEmpty(),
         payMethod = PayMethod.entries.firstOrNull { it.name == bundle.getString("payMethod") } ?: PayMethod.UNSPECIFIED,
         time = bundle.getString("time").orEmpty(),

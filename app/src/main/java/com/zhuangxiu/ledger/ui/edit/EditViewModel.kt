@@ -55,6 +55,7 @@ data class EditUiState(
     val dueDate: Long? = null,
     val images: List<FormImage> = emptyList(),
     val saving: Boolean = false,
+    val missing: Boolean = false,
     /** 保存成功后置为 true，界面据此返回上一页 */
     val saved: Boolean = false,
     /** 需要提示给用户的错误信息 */
@@ -88,18 +89,23 @@ class EditViewModel @Inject constructor(
 
     /** 编辑时被用户移除的已有凭证，保存时才真正删除 */
     private val removedAttachmentIds = ArrayList<Long>()
+    private val committedFiles = HashSet<String>()
 
     init {
         viewModelScope.launch {
             val stages = categoryRepository.list(CategoryKind.STAGE)
             val types = categoryRepository.list(CategoryKind.TYPE)
             val existing = if (expenseId > 0) expenseRepository.get(expenseId) else null
+            if (expenseId > 0 && existing == null) {
+                _uiState.update { it.copy(loading = false, missing = true, error = "这笔账单不存在或已被删除") }
+                return@launch
+            }
             val template = if (existing == null && copyFromId > 0) expenseRepository.get(copyFromId)?.expense else null
             bookId = existing?.expense?.bookId ?: template?.bookId ?: bookId
             savedStateHandle[KEY_DRAFT_BOOK_ID] = bookId
             val book = dailyRepository.book(bookId)
             if (existing == null && (book?.kind != BookKind.RENOVATION || book.archived)) {
-                _uiState.update { it.copy(loading = false, error = "请选择未归档的装修账本") }
+                _uiState.update { it.copy(loading = false, missing = true, error = "请选择未归档的装修账本") }
                 return@launch
             }
             val base = if (existing == null) {
@@ -324,13 +330,18 @@ class EditViewModel @Inject constructor(
                 } else {
                     expenseRepository.update(draft, Dates.today(), newFiles, removedAttachmentIds, state.payMethod)
                 }
+                synchronized(committedFiles) { committedFiles.addAll(newFiles) }
                 savedStateHandle[KEY_SAVED] = true
                 clearDraft()
                 _uiState.update { it.copy(saving = false, saved = true) }
                 // 记完账立即检查预算是否需要预警
                 runCatching { reminderChecker.checkBudgets() }
-            } catch (e: Exception) {
-                _uiState.update { it.copy(saving = false, error = "保存失败：${e.message}") }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                _uiState.update { it.copy(saving = false, error = e.message ?: "输入信息无效") }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(saving = false, error = "保存失败，请重试") }
             }
         }
     }
@@ -338,8 +349,11 @@ class EditViewModel @Inject constructor(
     /** 没保存就离开时，清理本次新添加但未入库的图片文件 */
     override fun onCleared() {
         val state = _uiState.value
+        val committed = synchronized(committedFiles) { committedFiles.toSet() }
         if (!state.saved) {
-            state.images.filter { it.id == null }.forEach { imageStore.delete(it.fileName) }
+            state.images
+                .filter { it.id == null && it.fileName !in committed }
+                .forEach { imageStore.delete(it.fileName) }
         }
     }
 

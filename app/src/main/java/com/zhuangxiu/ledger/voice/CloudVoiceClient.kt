@@ -86,7 +86,7 @@ internal class CloudVoiceClient(private val connect: (URI) -> HttpURLConnection)
                         currentCoroutineContext().ensureActive()
                         val count = input.read(buffer)
                         if (count == -1) break
-                        if (output.size() + count > 64 * 1024) throw IOException("Cloud response is too large")
+                        if (output.size() + count > 64 * 1024) throw CloudVoiceException("模型返回内容过大，请精简转写文字后重试")
                         output.write(buffer, 0, count)
                     }
                     output.toString(Charsets.UTF_8.name())
@@ -154,7 +154,8 @@ kind 只能是 EXPENSE、INCOME 或 null。category 和 payMethod 使用对应�
             val text = when (protocol) {
                 CloudVoiceProtocol.DEEPSEEK, CloudVoiceProtocol.CHAT -> {
                     val choice = response.getJSONArray("choices").getJSONObject(0)
-                    if (choice.optString("finish_reason", "stop") != "stop") incomplete()
+                    val finishReason = if (choice.isNull("finish_reason")) "stop" else choice.optString("finish_reason", "stop")
+                    if (finishReason != "stop") incomplete()
                     choice.getJSONObject("message").getString("content")
                 }
                 CloudVoiceProtocol.RESPONSES -> {
@@ -170,7 +171,8 @@ kind 只能是 EXPENSE、INCOME 或 null。category 和 payMethod 使用对应�
                 }
                 CloudVoiceProtocol.GEMINI -> {
                     val candidate = response.getJSONArray("candidates").getJSONObject(0)
-                    if (candidate.optString("finishReason", "STOP") != "STOP") incomplete()
+                    val finishReason = if (candidate.isNull("finishReason")) "STOP" else candidate.optString("finishReason", "STOP")
+                    if (finishReason != "STOP") incomplete()
                     candidate.getJSONObject("content").getJSONArray("parts").objects()
                         .filterNot { it.optBoolean("thought") }.joinToString("") { it.string("text") }
                 }
@@ -186,7 +188,7 @@ kind 只能是 EXPENSE、INCOME 或 null。category 和 payMethod 使用对应�
 
         private fun decodeEntries(text: String, local: List<EntryDraft>, transcript: String): List<EntryDraft> {
             val entries = jsonObject(text).getJSONArray("entries")
-            if (entries.length() > LedgerEntryService.MAX_DRAFTS) throw IOException("Too many cloud drafts")
+            if (entries.length() > LedgerEntryService.MAX_DRAFTS) throw CloudVoiceException("云端解析条数过多，请分批记录")
             // Only prefill amounts supported by the local reading of the actual transcript.
             val amounts = local.mapNotNull { Money.parseToCents(it.amount)?.takeIf { cents -> cents > 0 } }.toMutableList()
             val singleEntrySource = normalizeVoiceText(transcript).takeIf { entries.length() == 1 }

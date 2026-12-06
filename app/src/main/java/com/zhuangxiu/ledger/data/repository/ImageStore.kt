@@ -6,9 +6,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
 
@@ -18,9 +15,7 @@ import java.util.UUID
  */
 class ImageStore(val dir: File) {
 
-    init {
-        dir.mkdirs()
-    }
+    private val canonicalRoot: File by lazy { dir.canonicalFile }
 
     /** 生成一个新的空文件（拍照时作为输出文件） */
     fun newFile(extension: String = "jpg"): File {
@@ -54,7 +49,7 @@ class ImageStore(val dir: File) {
                 output.flush()
                 output.fd.sync()
             }
-            moveAtomically(temp, target)
+            FileOps.moveAtomically(temp, target)
             return target.name
         } catch (error: Exception) {
             temp.delete()
@@ -84,25 +79,11 @@ class ImageStore(val dir: File) {
         runCatching { resolveSafe(fileName).delete() }
     }
 
-    /** 清空全部图片（恢复备份前使用） */
-    fun clearAll() {
-        dir.listFiles()?.forEach { it.delete() }
-    }
-
     private fun resolveSafe(fileName: String): File {
         require(isValidFileName(fileName)) { "非法的凭证文件名" }
-        val root = dir.canonicalFile
-        val resolved = File(root, fileName).canonicalFile
-        require(resolved.parentFile == root) { "非法的凭证文件路径" }
+        val resolved = File(canonicalRoot, fileName).canonicalFile
+        require(resolved.parentFile == canonicalRoot) { "非法的凭证文件路径" }
         return resolved
-    }
-
-    private fun moveAtomically(source: File, target: File) {
-        try {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
     }
 
     companion object {

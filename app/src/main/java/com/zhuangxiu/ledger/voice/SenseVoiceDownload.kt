@@ -1,13 +1,13 @@
 package com.zhuangxiu.ledger.voice
 
+import com.zhuangxiu.ledger.data.repository.FileOps
 import com.zhuangxiu.ledger.update.VerifiedDownload
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.util.Locale
 
 internal data class SenseVoiceArtifact(val name: String, val uri: URI, val bytes: Long, val sha256: String) {
     fun target(directory: File) = File(directory, name)
@@ -58,7 +58,7 @@ internal class SenseVoiceDownload(
             throw SpeechModelDownloadException("模型校验失败，请重新下载")
         }
         ensureActive()
-        Files.move(partial.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        FileOps.moveAtomically(partial, target)
     }
 
     private fun fetchRemaining(
@@ -84,7 +84,11 @@ internal class SenseVoiceDownload(
                     301, 302, 303, 307, 308 -> {
                         val location = connection.getHeaderField("Location")
                             ?: throw SpeechModelDownloadException("模型下载地址无效")
-                        uri = uri.resolve(location)
+                        uri = try {
+                            uri.resolve(location)
+                        } catch (_: IllegalArgumentException) {
+                            throw SpeechModelDownloadException("模型下载地址无效")
+                        }
                     }
                     200, 206 -> {
                         val start = if (connection.responseCode == 206) {
@@ -117,6 +121,10 @@ internal class SenseVoiceDownload(
                         }
                         return
                     }
+                    416 -> {
+                        partial.delete()
+                        throw SpeechModelDownloadException("下载进度已失效，请重新下载")
+                    }
                     else -> throw SpeechModelDownloadException("无法连接到模型下载服务，请稍后继续")
                 }
             } finally {
@@ -127,8 +135,8 @@ internal class SenseVoiceDownload(
     }
 
     private fun officialEndpoint(uri: URI): Boolean {
-        val host = uri.host?.lowercase() ?: return false
-        return uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) && uri.userInfo == null && uri.port in listOf(-1, 443) &&
             (host == "huggingface.co" || host.endsWith(".huggingface.co") || host.endsWith(".hf.co"))
     }
 

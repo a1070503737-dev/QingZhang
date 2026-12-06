@@ -1,5 +1,6 @@
 package com.zhuangxiu.ledger.ui.edit
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -124,6 +125,8 @@ fun EditScreen(onBack: () -> Unit, viewModel: EditViewModel = hiltViewModel()) {
         }
     }
 
+    BackHandler(state.saving) {}
+
     LedgerBackground {
         Scaffold(
             containerColor = Color.Transparent,
@@ -131,14 +134,14 @@ fun EditScreen(onBack: () -> Unit, viewModel: EditViewModel = hiltViewModel()) {
                 LedgerTopBar(
                     title = { Text(if (state.isNew) "记装修账" else "编辑装修账单") },
                     navigationIcon = {
-                        LedgerIconButton(onClick = onBack) {
+                        LedgerIconButton(onClick = { if (!state.saving) onBack() }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                         }
                     },
                 )
             },
             bottomBar = {
-                if (!state.loading && state.bookName != null) {
+                if (!state.loading && !state.missing && state.bookName != null) {
                     LedgerButton(
                         onClick = viewModel::save,
                         enabled = !state.saving,
@@ -153,6 +156,24 @@ fun EditScreen(onBack: () -> Unit, viewModel: EditViewModel = hiltViewModel()) {
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             if (state.loading) return@Scaffold
+            if (state.missing || state.bookName == null) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LedgerCard(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = state.error ?: "这笔账单不存在或无法编辑",
+                            modifier = Modifier.padding(20.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+                return@Scaffold
+            }
             Column(
                 Modifier
                     .fillMaxSize()

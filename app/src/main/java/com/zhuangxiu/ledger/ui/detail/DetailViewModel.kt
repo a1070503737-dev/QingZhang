@@ -9,6 +9,7 @@ import com.zhuangxiu.ledger.data.db.PayMethod
 import com.zhuangxiu.ledger.data.repository.ExpenseRepository
 import com.zhuangxiu.ledger.data.repository.ImageStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -40,17 +41,35 @@ class DetailViewModel @Inject constructor(
 
     /** 登记一次付款 */
     fun addPayment(amountCents: Long, date: Long, method: PayMethod) {
-        viewModelScope.launch { expenseRepository.addPayment(expenseId, amountCents, date, payMethod = method) }
+        viewModelScope.launch {
+            try {
+                expenseRepository.addPayment(expenseId, amountCents, date, payMethod = method)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun deletePayment(payment: PaymentEntity) {
-        viewModelScope.launch { expenseRepository.deletePayment(payment) }
+        viewModelScope.launch {
+            try {
+                expenseRepository.deletePayment(payment)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
-    fun delete(onDone: () -> Unit) {
+    fun delete() {
         viewModelScope.launch {
-            expenseRepository.delete(expenseId)
-            onDone()
+            try {
+                expenseRepository.delete(expenseId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 }

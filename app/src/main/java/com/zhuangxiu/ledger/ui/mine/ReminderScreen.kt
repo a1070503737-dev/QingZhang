@@ -1,7 +1,10 @@
 package com.zhuangxiu.ledger.ui.mine
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,6 +88,20 @@ class ReminderViewModel @Inject constructor(
     }
 }
 
+private fun openNotificationSettings(context: Context) {
+    val notificationIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    try {
+        context.startActivity(notificationIntent)
+    } catch (_: ActivityNotFoundException) {
+        val detailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        )
+        runCatching { context.startActivity(detailsIntent) }
+    }
+}
+
 @Composable
 fun ReminderScreen(onBack: () -> Unit, viewModel: ReminderViewModel = hiltViewModel()) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -96,12 +113,7 @@ fun ReminderScreen(onBack: () -> Unit, viewModel: ReminderViewModel = hiltViewMo
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         canNotify = viewModel.canNotify()
-        if (!granted) {
-            context.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-            )
-        }
+        if (!granted) openNotificationSettings(context)
     }
 
     SubPageScaffold(title = "提醒设置", onBack = onBack) { modifier ->
@@ -125,10 +137,7 @@ fun ReminderScreen(onBack: () -> Unit, viewModel: ReminderViewModel = hiltViewMo
                                 if (Build.VERSION.SDK_INT >= 33) {
                                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                                    )
+                                    openNotificationSettings(context)
                                 }
                             },
                             tint = MaterialTheme.colorScheme.error,

@@ -13,6 +13,9 @@ interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY kind, sortOrder, id")
     fun observeAll(): Flow<List<CategoryEntity>>
 
+    @Query("SELECT * FROM categories WHERE id = :id")
+    suspend fun getById(id: Long): CategoryEntity?
+
     @Query("SELECT * FROM categories WHERE kind = :kind ORDER BY sortOrder, id")
     suspend fun listByKind(kind: CategoryKind): List<CategoryEntity>
 
@@ -24,6 +27,9 @@ interface CategoryDao {
 
     @Update
     suspend fun update(category: CategoryEntity)
+
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun updateName(id: Long, name: String)
 
     @Query("UPDATE categories SET sortOrder = :sortOrder WHERE id = :id")
     suspend fun updateSortOrder(id: Long, sortOrder: Int)

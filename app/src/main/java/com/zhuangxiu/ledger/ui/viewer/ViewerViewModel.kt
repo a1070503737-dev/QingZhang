@@ -7,6 +7,7 @@ import com.zhuangxiu.ledger.data.db.AttachmentEntity
 import com.zhuangxiu.ledger.data.repository.ExpenseRepository
 import com.zhuangxiu.ledger.data.repository.ImageStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -45,6 +46,13 @@ class ViewerViewModel @Inject constructor(
     fun imageFile(fileName: String): File = imageStore.file(fileName)
 
     fun delete(attachment: AttachmentEntity) {
-        viewModelScope.launch { expenseRepository.deleteAttachment(attachment.id) }
+        viewModelScope.launch {
+            try {
+                expenseRepository.deleteAttachment(attachment.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 }

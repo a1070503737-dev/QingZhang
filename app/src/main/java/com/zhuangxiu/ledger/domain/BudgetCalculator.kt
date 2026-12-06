@@ -3,6 +3,7 @@ package com.zhuangxiu.ledger.domain
 import com.zhuangxiu.ledger.data.db.BudgetEntity
 import com.zhuangxiu.ledger.data.db.CategoryEntity
 import com.zhuangxiu.ledger.data.db.ExpenseWithDetails
+import java.math.BigInteger
 
 /** 预算使用程度 */
 enum class BudgetLevel {
@@ -28,7 +29,16 @@ data class BudgetUsage(
     val remainingCents: Long get() = budgetCents - spentCents
 
     /** 使用百分比（向下取整），没有预算时为 0 */
-    val percent: Int get() = if (budgetCents <= 0) 0 else (spentCents * 100 / budgetCents).toInt()
+    val percent: Int
+        get() = if (budgetCents <= 0 || spentCents <= 0) {
+            0
+        } else {
+            BigInteger.valueOf(spentCents)
+                .multiply(BigInteger.valueOf(100))
+                .divide(BigInteger.valueOf(budgetCents))
+                .coerceAtMost(BigInteger.valueOf(Int.MAX_VALUE.toLong()))
+                .toInt()
+        }
 
     /** 进度条用的比例，限制在 0..1 */
     val fraction: Float
@@ -38,7 +48,10 @@ data class BudgetUsage(
         get() = when {
             budgetCents <= 0 -> BudgetLevel.NONE
             spentCents > budgetCents -> BudgetLevel.OVER
-            spentCents * 100 >= budgetCents * BudgetCalculator.WARNING_PERCENT -> BudgetLevel.WARNING
+            spentCents > 0 &&
+                BigInteger.valueOf(spentCents).multiply(BigInteger.valueOf(100)) >=
+                BigInteger.valueOf(budgetCents).multiply(BigInteger.valueOf(BudgetCalculator.WARNING_PERCENT.toLong())) ->
+                BudgetLevel.WARNING
             else -> BudgetLevel.NORMAL
         }
 }

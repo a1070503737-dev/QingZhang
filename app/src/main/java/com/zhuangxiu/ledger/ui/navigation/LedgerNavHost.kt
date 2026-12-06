@@ -313,7 +313,7 @@ internal fun LedgerNavHost(
                                 val canAdd = if (bookState.all) activeBooks.isNotEmpty() else bookState.selected?.archived == false
                                 HomeVoiceEntry(
                                     book = voiceBook,
-                                    canRecord = activeDailyBooks.isNotEmpty(),
+                                    canRecord = canAdd && activeDailyBooks.isNotEmpty(),
                                     pickBook = { entryBookPicker = EntryBookPicker.Voice },
                                     onAdd = openQuickEntry,
                                 ) { entryAction ->
@@ -366,6 +366,7 @@ internal fun LedgerNavHost(
                                     onToday = dailyViewModel::currentMonth,
                                     onEdit = openEntryEdit.takeUnless { !bookState.all && bookState.selected?.archived == true },
                                     bookNames = allBookNames,
+                                    archivedBookIds = archivedBookIds,
                                 )
                             }
                             Routes.BOOKS -> {

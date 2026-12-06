@@ -296,7 +296,7 @@ fun ImportScreen(onBack: () -> Unit, model: ImportViewModel = hiltViewModel()) {
                 }
                 items(
                     items = previewCategoryKeys,
-                    key = { key -> "cat-map-${key.kind.name}-${key.original ?: "<unspecified>"}" },
+                    key = { key -> "cat-map-${key.kind.name}-${if (key.original == null) "null" else "val:${key.original}"}" },
                 ) { key ->
                     val original = key.original
                     val default = preview.categories.getValue(key)

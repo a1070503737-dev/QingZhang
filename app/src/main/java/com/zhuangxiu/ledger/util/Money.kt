@@ -12,9 +12,8 @@ object Money {
 
     /** 分 -> ¥1,234.56 */
     fun format(cents: Long, withSymbol: Boolean = true): String {
-        val absCents = abs(cents)
-        val yuan = absCents / 100
-        val fen = absCents % 100
+        val yuan = abs(cents / 100)
+        val fen = abs(cents % 100)
         // 手动插入千分位，不依赖系统语言环境
         val digits = yuan.toString()
         val grouped = StringBuilder()

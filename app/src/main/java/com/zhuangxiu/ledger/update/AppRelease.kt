@@ -1,8 +1,10 @@
 package com.zhuangxiu.ledger.update
 
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
+import java.util.Locale
 
 object UpdateSource {
     const val REPOSITORY = "a1070503737-dev/QingZhang"
@@ -46,7 +48,11 @@ data class AppRelease(
     companion object {
         /** Public release files do not use the REST API's anonymous request quota. */
         fun parseManifest(json: String): AppRelease {
-            val root = JSONObject(json)
+            val root = try {
+                JSONObject(json)
+            } catch (error: JSONException) {
+                throw IOException("更新文件格式无效，请稍后重试", error)
+            }
             if (root.optInt("schemaVersion") != 1 || root.optString("packageName") != "com.zhuangxiu.ledger") {
                 throw IOException("更新文件与当前应用不匹配，请联系维护者")
             }
@@ -55,7 +61,7 @@ data class AppRelease(
             val code = root.optLong("versionCode")
             val apk = root.optJSONObject("apk") ?: throw IOException("更新文件缺少安装包信息")
             val size = apk.optLong("size")
-            val sha256 = apk.optString("sha256").lowercase()
+            val sha256 = apk.optString("sha256").lowercase(Locale.ROOT)
             if (code !in 1..Int.MAX_VALUE.toLong() || size !in 1..UpdateSource.MAX_APK_BYTES ||
                 !sha256.matches(Regex("[a-f0-9]{64}")) ||
                 apk.optString("fileName") != "renovation-ledger-$version-signed.apk") {
@@ -69,24 +75,30 @@ data class AppRelease(
         }
 
         fun parse(json: String): AppRelease? {
-            val release = JSONObject(json)
-            if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
-            val version = AppVersion.parse(release.optString("tag_name"))
-                ?: throw IOException("发行版的版本信息不完整，请稍后重试")
-            val expectedName = "renovation-ledger-$version-signed.apk"
-            val assets = release.optJSONArray("assets") ?: throw IOException("此版本尚未提供安装包")
-            val matches = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .filter { it.optString("name") == expectedName && it.optString("state") == "uploaded" }
-            val asset = matches.singleOrNull() ?: throw IOException("此版本尚未提供可用的正式安装包")
-            val id = asset.optLong("id")
-            val size = asset.optLong("size")
-            val digest = asset.optString("digest").removePrefix("sha256:").lowercase()
-            if (id <= 0 || size !in 1..UpdateSource.MAX_APK_BYTES ||
-                !asset.optString("digest").startsWith("sha256:") || !digest.matches(Regex("[a-f0-9]{64}"))) {
-                throw IOException("安装包校验信息不完整，请等待维护者重新发布")
+            return try {
+                val release = JSONObject(json)
+                if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null
+                val version = AppVersion.parse(release.optString("tag_name"))
+                    ?: throw IOException("发行版的版本信息不完整，请稍后重试")
+                val expectedName = "renovation-ledger-$version-signed.apk"
+                val assets = release.optJSONArray("assets") ?: throw IOException("此版本尚未提供安装包")
+                val matches = (0 until assets.length()).map { assets.getJSONObject(it) }
+                    .filter { it.optString("name") == expectedName && it.optString("state") == "uploaded" }
+                val asset = matches.singleOrNull() ?: throw IOException("此版本尚未提供可用的正式安装包")
+                val id = asset.optLong("id")
+                val size = asset.optLong("size")
+                val digest = asset.optString("digest").removePrefix("sha256:").lowercase(Locale.ROOT)
+                if (id <= 0 || size !in 1..UpdateSource.MAX_APK_BYTES ||
+                    !asset.optString("digest").startsWith("sha256:") || !digest.matches(Regex("[a-f0-9]{64}"))) {
+                    throw IOException("安装包校验信息不完整，请等待维护者重新发布")
+                }
+                val notes = if (release.isNull("body")) "" else release.optString("body").take(12_000)
+                AppRelease(version, notes, id, size, digest)
+            } catch (error: IOException) {
+                throw error
+            } catch (error: JSONException) {
+                throw IOException("更新文件格式无效，请稍后重试", error)
             }
-            val notes = if (release.isNull("body")) "" else release.optString("body").take(12_000)
-            return AppRelease(version, notes, id, size, digest)
         }
     }
 }

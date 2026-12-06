@@ -58,7 +58,7 @@ internal class CloudVoiceSettings @Inject constructor(@param:ApplicationContext 
     }
 
     @Synchronized fun setEnabled(enabled: Boolean) {
-        require(!enabled || readStatus().configured) { "请先配置 DeepSeek API Key" }
+        require(!enabled || readStatus().configured) { "请先配置云端模型 API Key" }
         persist(preferences.edit().putBoolean(ENABLED, enabled).commit())
     }
 
@@ -67,8 +67,8 @@ internal class CloudVoiceSettings @Inject constructor(@param:ApplicationContext 
     }
 
     private fun persist(success: Boolean) {
-        _status.value = readStatus()
         if (!success) throw IOException("无法保存云端设置，请重试")
+        _status.value = readStatus()
     }
 
     private fun readStatus(): CloudVoiceStatus {

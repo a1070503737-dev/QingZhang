@@ -92,7 +92,7 @@ fun ViewerScreen(
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
                 }
                 Text(
-                    "${pagerState.currentPage + 1} / ${images.size}",
+                    "${(pagerState.currentPage + 1).coerceIn(1, images.size)} / ${images.size}",
                     color = Color.White,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
