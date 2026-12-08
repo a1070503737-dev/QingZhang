@@ -2,7 +2,7 @@
 
 > 一款面向 Android 的轻量记账应用。日常收支与装修账本放在一起管理，优先本地存储，支持按需备份和导入账单。
 
-**当前正式版：v1.3.48** ｜ **系统要求：Android 8.0（API 26）及以上（arm64-v8a）** ｜ **包名：`com.zhuangxiu.ledger`**
+**当前正式版：v1.3.49** ｜ **系统要求：Android 8.0（API 26）及以上（arm64-v8a）** ｜ **包名：`com.zhuangxiu.ledger`**
 
 [🌐 轻账下载官网](https://a1070503737-dev.github.io/QingZhang/) · [⬇️ 下载最新 APK](https://github.com/a1070503737-dev/QingZhang/releases/latest/download/renovation-ledger-latest.apk) · [查看最新发行版](https://github.com/a1070503737-dev/QingZhang/releases/latest) · [版本列表](https://github.com/a1070503737-dev/QingZhang/releases)
 
@@ -102,7 +102,7 @@ tools/                 # APK 打包校验、更新清单生成与脚本工具
 
 ## 📚 文档与维护说明
 
-- [v1.3.48 发行说明](docs/RELEASE-1.3.48.md)
+- [v1.3.49 发行说明](docs/RELEASE-1.3.49.md)
 - [Google Drive 备份配置](docs/GOOGLE-DRIVE-BACKUP.md)
 - [匿名反馈配置](docs/ANONYMOUS-FEEDBACK.md)
 - [AI 记账与内置语音模型](docs/VOICE-ENTRY.md)
