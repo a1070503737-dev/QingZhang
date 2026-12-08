@@ -606,7 +606,7 @@ class DailyScreenTest {
         } }
         compose.onNodeWithText("交通").performScrollTo().performClick()
         capture("qingzhang-quick-small-large-text")
-        val key = compose.onNodeWithContentDescription("数字键1", useUnmergedTree = true)
+        val key = compose.onNodeWithContentDescription("数字键7", useUnmergedTree = true)
         val keyBounds = key.fetchSemanticsNode().boundsInRoot
         val date = compose.onNodeWithContentDescription("记账日期").performScrollTo().assertIsDisplayed()
         assertTrue(date.fetchSemanticsNode().boundsInRoot.bottom <= keyBounds.top)
@@ -698,12 +698,19 @@ class DailyScreenTest {
         val buttonBounds = save.fetchSemanticsNode().boundsInRoot
         val zeroBounds = keyBounds("数字键0")
         val deleteBounds = keyBounds("退格")
-        assertEquals(keyBounds("数字键1").center.x, keyBounds("数字键.").center.x)
+        val sevenBounds = keyBounds("数字键7")
+        val fourBounds = keyBounds("数字键4")
+        val oneBounds = keyBounds("数字键1")
+        assertEquals(oneBounds.center.x, keyBounds("数字键.").center.x)
+        assertEquals(sevenBounds.center.x, oneBounds.center.x)
         assertEquals(keyBounds("数字键2").center.x, zeroBounds.center.x)
         assertEquals(keyBounds("数字键3").center.x, deleteBounds.center.x)
+        assertTrue(sevenBounds.top < fourBounds.top)
+        assertTrue(fourBounds.top < oneBounds.top)
+        assertTrue(oneBounds.top < zeroBounds.top)
         assertEquals(keyBounds("加").center.x, buttonBounds.center.x)
         assertEquals(keyBounds("减").center.x, buttonBounds.center.x)
-        assertEquals(keyBounds("数字键7").top, buttonBounds.top)
+        assertEquals(oneBounds.top, buttonBounds.top)
         assertEquals(deleteBounds.bottom, buttonBounds.bottom)
 
         pressKey("数字键5")
