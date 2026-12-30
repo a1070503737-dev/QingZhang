@@ -1,5 +1,7 @@
 package com.zhuangxiu.ledger.ui.navigation
 
+import com.zhuangxiu.ledger.data.db.EntryKind
+
 /** 全部页面路由 */
 object Routes {
     // 首页、统计、账本及保留的装修子页面
@@ -12,8 +14,9 @@ object Routes {
     const val STATS = "stats"
     const val MINE = "mine"
     const val BOOKS = "books"
-    const val DAILY_EDIT = "daily-edit?bookId={bookId}&entryId={entryId}"
-    fun dailyEdit(bookId: Long, entryId: String = "") = "daily-edit?bookId=$bookId&entryId=$entryId"
+    const val DAILY_EDIT = "daily-edit?bookId={bookId}&entryId={entryId}&initialKind={initialKind}"
+    fun dailyEdit(bookId: Long, entryId: String = "", initialKind: EntryKind = EntryKind.EXPENSE) =
+        "daily-edit?bookId=$bookId&entryId=$entryId&initialKind=${initialKind.name}"
 
     // 记账 / 编辑页：id 为 -1 表示新建；copyFrom 为某笔账单 id 时，新建并预填它的阶段、类型、商家
     const val EDIT = "edit?id={id}&copyFrom={copyFrom}&bookId={bookId}"

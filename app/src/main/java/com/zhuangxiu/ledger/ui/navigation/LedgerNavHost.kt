@@ -67,6 +67,7 @@ import androidx.navigation.navArgument
 import com.zhuangxiu.ledger.LedgerShortcut
 import com.zhuangxiu.ledger.data.db.BookEntity
 import com.zhuangxiu.ledger.data.db.BookKind
+import com.zhuangxiu.ledger.data.db.EntryKind
 import com.zhuangxiu.ledger.ui.bills.BillsScreen
 import com.zhuangxiu.ledger.ui.bills.BillsViewModel
 import com.zhuangxiu.ledger.ui.components.SurfaceTone
@@ -98,7 +99,8 @@ import com.zhuangxiu.ledger.ui.voice.OfflineSpeechScreen
 import com.zhuangxiu.ledger.ui.voice.HomeVoiceEntry
 import kotlinx.coroutines.launch
 
-private enum class EntryBookPicker { Manual, Voice }
+private enum class EntryBookPicker { ManualExpense, ManualIncome, Voice }
+private const val RequestedDailyKindKey = "requested_daily_kind"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -131,16 +133,20 @@ internal fun LedgerNavHost(
         primary?.savedStateHandle?.set(RequestedTabKey, route)
     }
     val back: () -> Unit = { navController.popBackStack() }
-    val addToBook: (BookEntity) -> Unit = { book ->
+    val addToBook: (BookEntity, EntryKind) -> Unit = { book, kind ->
         val args = backStackEntry?.arguments
         val alreadyInNewEntry = args != null && args.getLong("bookId") == book.id && when (currentRoute) {
             Routes.DAILY_EDIT -> args.getString("entryId").isNullOrEmpty()
             Routes.EDIT -> args.getLong("id", -1) < 0 && args.getLong("copyFrom", -1) < 0
             else -> false
         }
-        if (!alreadyInNewEntry) {
+        if (alreadyInNewEntry) {
+            if (currentRoute == Routes.DAILY_EDIT) {
+                backStackEntry?.savedStateHandle?.set(RequestedDailyKindKey, kind.name)
+            }
+        } else {
             val route = when (book.kind) {
-                BookKind.DAILY -> Routes.dailyEdit(book.id)
+                BookKind.DAILY -> Routes.dailyEdit(book.id, initialKind = kind)
                 BookKind.RENOVATION -> Routes.edit(bookId = book.id)
             }
             navController.navigate(route)
@@ -179,15 +185,29 @@ internal fun LedgerNavHost(
             ?: activeDailyBooks.firstOrNull { it.id == voiceBookId }
             ?: activeDailyBooks.singleOrNull()
     }
-    val openQuickEntry: () -> Unit = {
-        when {
-            currentActiveBook != null -> addToBook(currentActiveBook)
-            activeBooks.isNotEmpty() -> entryBookPicker = EntryBookPicker.Manual
-            else -> switchTab(Routes.BOOKS)
+    val openQuickEntry: (EntryKind) -> Unit = { kind ->
+        when (kind) {
+            EntryKind.EXPENSE -> when {
+                currentActiveBook != null -> addToBook(currentActiveBook, EntryKind.EXPENSE)
+                activeBooks.isNotEmpty() -> entryBookPicker = EntryBookPicker.ManualExpense
+                else -> switchTab(Routes.BOOKS)
+            }
+            EntryKind.INCOME -> {
+                val activeDaily = currentActiveBook?.takeIf { it.kind == BookKind.DAILY }
+                when {
+                    activeDaily != null -> addToBook(activeDaily, EntryKind.INCOME)
+                    activeDailyBooks.size == 1 -> addToBook(activeDailyBooks.first(), EntryKind.INCOME)
+                    activeDailyBooks.size > 1 -> entryBookPicker = EntryBookPicker.ManualIncome
+                    else -> {
+                        Toast.makeText(appContext, "请先启用或新建日常账本以记录收入", Toast.LENGTH_SHORT).show()
+                        switchTab(Routes.BOOKS)
+                    }
+                }
+            }
         }
     }
     entryBookPicker?.let { picker ->
-        val books = if (picker == EntryBookPicker.Manual) activeBooks else activeDailyBooks
+        val books = if (picker == EntryBookPicker.ManualExpense) activeBooks else activeDailyBooks
         ModalBottomSheet(
             onDismissRequest = { entryBookPicker = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -207,7 +227,8 @@ internal fun LedgerNavHost(
                         onClick = {
                             entryBookPicker = null
                             when (picker) {
-                                EntryBookPicker.Manual -> addToBook(book)
+                                EntryBookPicker.ManualExpense -> addToBook(book, EntryKind.EXPENSE)
+                                EntryBookPicker.ManualIncome -> addToBook(book, EntryKind.INCOME)
                                 EntryBookPicker.Voice -> {
                                     voiceBookId = book.id
                                     Toast.makeText(appContext, "已选账本，长按「记一笔」开始录音", Toast.LENGTH_SHORT).show()
@@ -248,9 +269,13 @@ internal fun LedgerNavHost(
     LaunchedEffect(pendingShortcut, currentRoute, bookState.loaded) {
         if (pendingShortcut == null || currentRoute == null) return@LaunchedEffect
         when (pendingShortcut) {
-            LedgerShortcut.NEW_ENTRY -> {
+            LedgerShortcut.NEW_EXPENSE -> {
                 if (!bookState.loaded) return@LaunchedEffect
-                openQuickEntry()
+                openQuickEntry(EntryKind.EXPENSE)
+            }
+            LedgerShortcut.NEW_INCOME -> {
+                if (!bookState.loaded) return@LaunchedEffect
+                openQuickEntry(EntryKind.INCOME)
             }
             LedgerShortcut.STATISTICS -> {
                 entryBookPicker = null
@@ -315,7 +340,7 @@ internal fun LedgerNavHost(
                                     book = voiceBook,
                                     canRecord = canAdd && activeDailyBooks.isNotEmpty(),
                                     pickBook = { entryBookPicker = EntryBookPicker.Voice },
-                                    onAdd = openQuickEntry,
+                                    onAdd = { openQuickEntry(EntryKind.EXPENSE) },
                                 ) { entryAction ->
                                     DailyHomeScreen(
                                         dailyState,
@@ -323,7 +348,7 @@ internal fun LedgerNavHost(
                                         dockSpacer,
                                         dailyViewModel::month,
                                         dailyViewModel::currentMonth,
-                                        onAdd = openQuickEntry,
+                                        onAdd = { openQuickEntry(EntryKind.EXPENSE) },
                                         entryAction = entryAction,
                                         onEdit = openEntryEdit,
                                         onProjects = projectBook?.let { book -> { navController.navigate(Routes.projects(book.id)) } },
@@ -427,11 +452,19 @@ internal fun LedgerNavHost(
                 arguments = listOf(
                     navArgument("bookId") { type = NavType.LongType; defaultValue = 1L },
                     navArgument("entryId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("initialKind") { type = NavType.StringType; defaultValue = EntryKind.EXPENSE.name },
                 ),
             ) { entry ->
                 val bookId = entry.arguments?.getLong("bookId")
                 val receiptBook = activeDailyBooks.firstOrNull { it.id == bookId }
-                DailyEditScreen(onBack = back, receiptBook = receiptBook)
+                val requestedKindName by entry.savedStateHandle.getStateFlow<String?>(RequestedDailyKindKey, null).collectAsStateWithLifecycle()
+                val requestedKind = requestedKindName?.let { name -> EntryKind.entries.firstOrNull { it.name == name } }
+                DailyEditScreen(
+                    onBack = back,
+                    receiptBook = receiptBook,
+                    requestedKind = requestedKind,
+                    onRequestedKindHandled = { entry.savedStateHandle[RequestedDailyKindKey] = null },
+                )
             }
             composable(Routes.BILLS, arguments = listOf(navArgument("bookId") { type = NavType.LongType })) { entry ->
                 val bookId = requireNotNull(entry.arguments?.getLong("bookId"))

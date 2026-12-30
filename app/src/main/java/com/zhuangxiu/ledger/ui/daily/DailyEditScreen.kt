@@ -93,10 +93,18 @@ fun DailyEditScreen(
     onBack: () -> Unit,
     viewModel: DailyEditViewModel = hiltViewModel(),
     receiptBook: BookEntity? = null,
+    requestedKind: EntryKind? = null,
+    onRequestedKindHandled: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    LaunchedEffect(requestedKind, state.loading) {
+        if (requestedKind != null && !state.loading) {
+            viewModel.kind(requestedKind)
+            onRequestedKindHandled()
+        }
+    }
     LaunchedEffect(state.complete) {
         if (state.complete) {
             if (viewModel.consumeSaveFeedback()) haptics.performHapticFeedback(HapticFeedbackType.Confirm)

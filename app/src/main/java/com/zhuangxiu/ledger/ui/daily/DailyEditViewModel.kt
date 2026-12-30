@@ -46,9 +46,14 @@ class DailyEditViewModel @Inject constructor(private val repository: DailyReposi
             original = entry
             if (editing && entry == null) { _state.value = DailyEditState(loading = false, missing = true, error = "这笔记录不存在或已被删除"); return@launch }
             if (entry != null) bookId = entry.bookId
+            val defaultKind = saved.get<String>("initialKind")
+                ?.let { name -> EntryKind.entries.firstOrNull { it.name == name } }
+                ?: EntryKind.EXPENSE
+            val defaultCategory = DailyCategory.entries.first { it.kind == defaultKind }
             val base = entry?.let { DailyEditState(amount = Money.toInput(it.amountCents), kind = it.kind, category = it.category,
                 day = it.day, minute = it.minute, method = it.payMethod, note = it.note, categoryName = it.categoryName,
-                originalCategory = it.sourceCategory, account = it.account, sourceMethod = it.sourceMethod) } ?: DailyEditState()
+                originalCategory = it.sourceCategory, account = it.account, sourceMethod = it.sourceMethod) }
+                ?: DailyEditState(kind = defaultKind, category = defaultCategory)
             _state.value = base.copy(amount = saved["amount"] ?: base.amount,
                 kind = saved.get<String>("kind")?.let { name -> EntryKind.entries.firstOrNull { it.name == name } } ?: base.kind,
                 category = saved.get<String>("category")?.let { name -> DailyCategory.entries.firstOrNull { it.name == name } } ?: base.category,
