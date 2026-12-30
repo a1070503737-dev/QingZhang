@@ -5,11 +5,17 @@ import android.content.Intent
 import android.os.Bundle
 
 internal enum class LedgerShortcut(val action: String) {
-    NEW_ENTRY("com.zhuangxiu.ledger.action.NEW_ENTRY"),
+    NEW_EXPENSE("com.zhuangxiu.ledger.action.NEW_EXPENSE"),
+    NEW_INCOME("com.zhuangxiu.ledger.action.NEW_INCOME"),
     STATISTICS("com.zhuangxiu.ledger.action.STATISTICS");
 
     companion object {
-        fun fromAction(action: String?): LedgerShortcut? = entries.firstOrNull { it.action == action }
+        const val LEGACY_NEW_ENTRY_ACTION = "com.zhuangxiu.ledger.action.NEW_ENTRY"
+
+        fun fromAction(action: String?): LedgerShortcut? = when (action) {
+            LEGACY_NEW_ENTRY_ACTION -> NEW_EXPENSE
+            else -> entries.firstOrNull { it.action == action }
+        }
     }
 }
 

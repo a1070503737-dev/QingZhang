@@ -77,6 +77,7 @@ class LauncherShortcutTest {
             }
         }
         assertEquals(LedgerShortcut.entries.map { it.action }, actions)
+        assertEquals(LedgerShortcut.NEW_EXPENSE, LedgerShortcut.fromAction(LedgerShortcut.LEGACY_NEW_ENTRY_ACTION))
         for (action in actions) {
             val entry = Intent(context, LauncherShortcutActivity::class.java).setAction(action)
             val forwarder = Robolectric.buildActivity(LauncherShortcutActivity::class.java, entry).create().get()
@@ -86,17 +87,34 @@ class LauncherShortcutTest {
             assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP, forwarded.flags)
             assertTrue(forwarder.isFinishing)
         }
+        val legacyEntry = Intent(context, LauncherShortcutActivity::class.java).setAction(LedgerShortcut.LEGACY_NEW_ENTRY_ACTION)
+        val legacyForwarder = Robolectric.buildActivity(LauncherShortcutActivity::class.java, legacyEntry).create().get()
+        assertEquals(LedgerShortcut.NEW_EXPENSE.action, Shadows.shadowOf(legacyForwarder).nextStartedActivity.action)
     }
 
-    @Test fun newEntryOpensFromColdStartAndReusesAnOpenDraft() {
-        ActivityScenario.launch<MainActivity>(intent(LedgerShortcut.NEW_ENTRY)).use { scenario ->
+    @Test fun expenseShortcutOpensFromColdStartReusesDraftAndSwitchesToIncome() {
+        ActivityScenario.launch<MainActivity>(intent(LedgerShortcut.NEW_EXPENSE)).use { scenario ->
             awaitDescription("日常记账金额")
+            compose.onNodeWithContentDescription("保存日常账目").assertTextContains("保存支出")
             compose.onNodeWithContentDescription("数字键7", useUnmergedTree = true).performClick()
-            openShortcut(scenario, LedgerShortcut.NEW_ENTRY)
+            openShortcut(scenario, LedgerShortcut.NEW_EXPENSE)
             compose.onNodeWithContentDescription("日常记账金额").assertTextContains("7")
+            compose.onNodeWithContentDescription("保存日常账目").assertTextContains("保存支出")
+            openShortcut(scenario, LedgerShortcut.NEW_INCOME)
+            awaitText("保存收入")
+            compose.onNodeWithContentDescription("日常记账金额").assertTextContains("7")
+            compose.onNodeWithText("工资").assertIsDisplayed()
             compose.onNodeWithContentDescription("返回").performClick()
             awaitText("记一笔")
             compose.onNodeWithContentDescription("日常记账金额").assertDoesNotExist()
+        }
+    }
+
+    @Test fun incomeShortcutOpensIncomeEntryFromColdStart() {
+        ActivityScenario.launch<MainActivity>(intent(LedgerShortcut.NEW_INCOME)).use {
+            awaitDescription("日常记账金额")
+            compose.onNodeWithContentDescription("保存日常账目").assertTextContains("保存收入")
+            compose.onNodeWithText("工资").assertIsDisplayed()
         }
     }
 
@@ -106,7 +124,7 @@ class LauncherShortcutTest {
             compose.onNodeWithContentDescription("切换账本").performClick()
             compose.onNodeWithText("全部账本").performClick()
             awaitText("全部账本")
-            openShortcut(scenario, LedgerShortcut.NEW_ENTRY)
+            openShortcut(scenario, LedgerShortcut.NEW_EXPENSE)
             awaitText("记到哪个账本？")
             compose.onNodeWithText("生活账本").performClick()
             awaitDescription("日常记账金额")

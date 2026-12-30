@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:shortcutId="new_entry"
+        android:shortcutId="new_expense"
         android:enabled="true"
-        android:icon="@drawable/ic_shortcut_entry"
-        android:shortcutShortLabel="@string/shortcut_new_entry">
+        android:icon="@drawable/ic_shortcut_expense"
+        android:shortcutShortLabel="@string/shortcut_new_expense">
         <intent
-            android:action="com.zhuangxiu.ledger.action.NEW_ENTRY"
+            android:action="com.zhuangxiu.ledger.action.NEW_EXPENSE"
+            android:targetPackage="com.zhuangxiu.ledger.test"
+            android:targetClass="com.zhuangxiu.ledger.LauncherShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_income"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_income"
+        android:shortcutShortLabel="@string/shortcut_new_income">
+        <intent
+            android:action="com.zhuangxiu.ledger.action.NEW_INCOME"
             android:targetPackage="com.zhuangxiu.ledger.test"
             android:targetClass="com.zhuangxiu.ledger.LauncherShortcutActivity" />
     </shortcut>
